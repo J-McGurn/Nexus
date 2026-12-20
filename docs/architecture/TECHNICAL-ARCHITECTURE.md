@@ -25,7 +25,7 @@ This document describes the agreed technical architecture of NEXUS. Where a capa
 | End-to-end tests | Playwright | Critical user journeys (see section 14) |
 | Source control | Git and GitHub | Pull-request workflow |
 
-Package versions are pinned in the project files.
+Package versions are pinned centrally in `Directory.Packages.props`.
 
 ## 3. Architecture style
 
@@ -42,7 +42,7 @@ Microservices, message brokers and container orchestration are not used.
 | `Nexus.Domain` | Entities, value objects and business rules |
 | `Nexus.Infrastructure` | EF Core, database access and implementations of Application interfaces |
 
-Dependencies point inward. `Nexus.Domain` does not depend on ASP.NET Core, EF Core or provider SDKs.
+Dependencies point inward. `Nexus.Domain` does not depend on ASP.NET Core, EF Core or provider SDKs. `Nexus.Api` references `Nexus.Infrastructure` only to register its services at startup. `Nexus.Domain` and `Nexus.Application` contain no code yet.
 
 ## 4. Repository layout
 
@@ -51,6 +51,9 @@ NEXUS/
 ├── docker-compose.yml     PostgreSQL service
 ├── docker/                container initialisation scripts
 ├── backups/               database backups (git-ignored)
+├── Directory.Build.props      shared .NET build settings
+├── Directory.Packages.props   central NuGet package versions
+├── global.json                selects the test runner for dotnet test
 ├── docs/
 │   ├── architecture/      this document
 │   ├── adr/               architecture decision records
@@ -58,10 +61,10 @@ NEXUS/
 ├── scripts/
 │   └── db/                database backup and restore scripts
 ├── src/
-│   ├── backend/           .NET solution and projects (Not yet implemented)
+│   ├── backend/           .NET solution (Nexus.slnx) and the four backend projects
 │   └── frontend/          React + TypeScript + Vite application (Not yet implemented)
 └── tests/
-    ├── backend/           backend test projects (Not yet implemented)
+    ├── backend/           backend test project (Nexus.Api.Tests)
     ├── frontend/          frontend tests (Not yet implemented)
     └── e2e/               end-to-end tests (Not yet implemented)
 ```
@@ -95,7 +98,7 @@ Authentication: **Not yet implemented.** The approach is documented in an ADR on
 ## 7. Persistence and data modelling
 
 - Schema changes use EF Core migrations. Deployed databases are never created with `EnsureCreated`.
-- The first migration is created together with the first database entity.
+- The first migration is created together with the first database entity. `NexusDbContext` exists with no entities, and there are no migrations yet.
 - Foreign keys, unique constraints, indexes and delete behaviour are defined deliberately for each entity.
 - Instants are stored in UTC. Timezone identifiers are retained where recurring local-time behaviour requires them.
 - Multi-entity operations that must succeed or fail together use database transactions.
@@ -108,7 +111,8 @@ Authentication: **Not yet implemented.** The approach is documented in an ADR on
 - Input is validated at the API and application boundaries.
 - Errors use Problem Details.
 - Every user-specific endpoint applies authentication and ownership checks.
-- The OpenAPI document describes the API.
+- The OpenAPI document describes the API. It is served at `/openapi/v1.json` in the Development environment only.
+- `GET /api/v1/health` opens a database connection and returns `200`, or `503` as Problem Details when the database is unreachable. It is the only endpoint implemented.
 
 ## 9. Frontend architecture
 
@@ -153,14 +157,14 @@ Constraints that apply when they are introduced:
 
 - **Database:** PostgreSQL runs in a Docker container through Docker Compose. Docker Desktop is required.
 - **Backend and frontend:** run natively on Windows.
-- **Configuration:** environment-based. Secrets are never committed. Local backend secrets use `dotnet user-secrets`.
+- **Configuration:** environment-based. Secrets are never committed. Local backend secrets use `dotnet user-secrets`. The database connection string is `ConnectionStrings:Nexus`, and the API fails to start without it.
 - **Frontend routing:** Vite's development proxy forwards `/api` to the backend.
 
-Setup steps are in the [README](../../README.md).
+Setup steps are in the [README](../../README.md). Backend setup, run and test commands are in [Backend development](../operations/backend-development.md).
 
 ## 14. Testing
 
-- Backend tests run against a separate local PostgreSQL test database. Testcontainers is not used.
+- Backend tests run against a separate local PostgreSQL test database. Testcontainers is not used. The test project is `tests/backend/Nexus.Api.Tests` (xUnit v3, run through Microsoft.Testing.Platform). It currently covers project dependency direction, startup configuration, the health endpoint, API conventions (including Problem Details for unhandled exceptions) and test database isolation. The test connection string is `ConnectionStrings:NexusTest`, and tests refuse to run against any database other than `nexus_test`. See [Backend development](../operations/backend-development.md).
 - Frontend tests use Vitest and Testing Library.
 - Coverage areas: domain and application rules; API validation and authentication; cross-user data isolation; task and project relationships; dashboard layout validation; calendar date and time handling; frontend components and feature behaviour.
 - End-to-end tests (Playwright) cover critical journeys. **Not yet implemented.**
