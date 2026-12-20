@@ -124,17 +124,18 @@ Authentication: **Not yet implemented.** The approach is documented in an ADR on
 
 Implemented so far:
 
-- Routing with React Router: the home page (`/`) and a not-found page. Pages share an application shell with a skip link, a header and a `main` landmark.
+- Routing with React Router: the home page (`/`) and a not-found page. Pages share an application shell with a skip link, a header, a primary navigation and a `main` landmark. The navigation lists Home, Tasks, Notes, Projects and Calendar. Only Home is a link; the other entries are shown as unavailable, are not focusable and are announced as not yet available. On narrow screens the navigation is a menu opened from the header.
 - The service layer is `shared/api/http.ts`. It accepts only relative `/api/` paths, checks each response body with a parse function, and reports failures, including Problem Details responses, as `ApiError`.
-- One feature, `system-status`, calls `GET /api/v1/health` and shows loading, success and error states. No other feature exists.
-- Styling is plain CSS with semantic design tokens (`src/styles/tokens.css`). The light and dark values follow the operating system setting, and the colour pairs meet WCAG AA contrast. There is no theme switcher and no shared UI component library yet.
+- The `system-status` feature calls `GET /api/v1/health` and shows loading, success and error states.
+- The `dashboard` feature provides the home page: a greeting for the time of day, today's date, and a fixed grid of cards holding the system status card and a placeholder card for each unimplemented module. See section 10 for what is not yet implemented.
+- Styling is plain CSS with semantic design tokens (`src/styles/tokens.css`). The light and dark values follow the operating system setting, and the colour pairs meet WCAG AA contrast. There is no theme switcher. The design system is a small set of shared components in `src/shared/ui/` (`Button`, `Card`, `Icon`), with plain CSS beside each.
 - The browser tab title is set per page.
 
 See [Frontend development](../operations/frontend-development.md).
 
 ## 10. Dashboard architecture
 
-**Not yet implemented.** The agreed design is:
+The home page shows a fixed grid of cards (see section 9). The widget registry, saved layouts and rearranging are **Not yet implemented**. The agreed design is:
 
 - A widget registry. Each widget registers a stable key, metadata, supported size variants, configuration defaults and a render component. The dashboard resolves saved widget instances against the registry.
 - Per-user layout configuration, validated on the server and stored with a schema version. Unknown widget types are tolerated.
@@ -174,7 +175,7 @@ Setup steps are in the [README](../../README.md). Backend and frontend setup, ru
 ## 14. Testing
 
 - Backend tests run against a separate local PostgreSQL test database. Testcontainers is not used. The test project is `tests/backend/Nexus.Api.Tests` (xUnit v3, run through Microsoft.Testing.Platform). It currently covers project dependency direction, startup configuration, the health endpoint, API conventions (including Problem Details for unhandled exceptions) and test database isolation. The test connection string is `ConnectionStrings:NexusTest`, and tests refuse to run against any database other than `nexus_test`. See [Backend development](../operations/backend-development.md).
-- Frontend tests use Vitest and Testing Library, run with jsdom, and sit beside the source as `*.test.ts(x)`. They stub `fetch` and need neither the backend nor the database. They currently cover the HTTP client, the system-status feature, routing and the application shell. See [Frontend development](../operations/frontend-development.md).
+- Frontend tests use Vitest and Testing Library, run with jsdom, and sit beside the source as `*.test.ts(x)`. They stub `fetch` and need neither the backend nor the database. They currently cover the HTTP client, the system-status feature, the dashboard home page, routing, the application shell and its navigation, and the shared UI components. See [Frontend development](../operations/frontend-development.md).
 - Coverage areas: domain and application rules; API validation and authentication; cross-user data isolation; task and project relationships; dashboard layout validation; calendar date and time handling; frontend components and feature behaviour.
 - End-to-end tests (Playwright) cover critical journeys. **Not yet implemented.**
 

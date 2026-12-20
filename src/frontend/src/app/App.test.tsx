@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { healthyReport, jsonResponse } from '../test/responses';
 import { App } from './App';
 
+const greeting = /^Good (morning|afternoon|evening)$/;
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -23,18 +25,21 @@ describe('App', () => {
     );
   });
 
-  it('renders the home page with banner and main landmarks and the system status', async () => {
+  it('renders the home page with its landmarks, greeting and the system status', async () => {
     renderAt('/');
 
     expect(screen.getByRole('banner')).toBeInTheDocument();
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main');
     expect(
-      screen.getByRole('heading', { level: 1, name: 'NEXUS' }),
+      screen.getByRole('navigation', { name: 'Primary' }),
     ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      greeting,
+    );
     expect(
       await screen.findByText('The NEXUS API is healthy.'),
     ).toBeInTheDocument();
-    await waitFor(() => expect(document.title).toBe('NEXUS'));
+    await waitFor(() => expect(document.title).toBe('Home · NEXUS'));
   });
 
   it('renders a not-found page for an unknown route and links back home', async () => {
@@ -48,9 +53,9 @@ describe('App', () => {
 
     await user.click(screen.getByRole('link', { name: 'Go to the home page' }));
 
-    expect(
-      screen.getByRole('heading', { level: 1, name: 'NEXUS' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      greeting,
+    );
     expect(
       await screen.findByText('The NEXUS API is healthy.'),
     ).toBeInTheDocument();

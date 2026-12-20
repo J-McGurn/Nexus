@@ -1,15 +1,12 @@
+import { Button } from '../../shared/ui/Button';
+import { Card } from '../../shared/ui/Card';
 import { useSystemStatus } from './useSystemStatus';
 
 export function SystemStatus() {
   const { state, retry } = useSystemStatus();
 
   return (
-    <section
-      className="panel"
-      aria-labelledby="system-status-heading"
-      aria-busy={state.kind === 'loading'}
-    >
-      <h2 id="system-status-heading">System status</h2>
+    <Card title="System status" icon="status" busy={state.kind === 'loading'}>
       <div aria-live="polite">
         {state.kind === 'loading' && (
           <p className="muted">Checking the NEXUS API…</p>
@@ -33,12 +30,10 @@ export function SystemStatus() {
             <p role="alert" className="status-error">
               {state.message}
             </p>
-            <button type="button" className="button" onClick={retry}>
-              Try again
-            </button>
+            <Button onClick={retry}>Try again</Button>
           </>
         )}
       </div>
-    </section>
+    </Card>
   );
 }
