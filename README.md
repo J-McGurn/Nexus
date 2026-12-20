@@ -6,7 +6,7 @@ It is a solo project. It is single-user today, with data private to each account
 
 ## Current state
 
-The repository contains the development foundation: the local database, the ASP.NET Core backend skeleton, whose only endpoint is a database health check, and the React frontend skeleton, which shows that health status. No user-facing features are implemented yet.
+The repository contains the development foundation: the local database, the ASP.NET Core backend skeleton, whose only endpoint is a database health check, and the React frontend. The frontend has the application shell (sidebar navigation and header) and a home page with a greeting, the API health status and placeholder cards for the modules that are not yet available. The task, note, project and calendar modules, accounts and the configurable dashboard are not yet implemented.
 
 ## Getting started
 

@@ -1,0 +1,11 @@
+.welcome {
+  margin-bottom: var(--space-4);
+}
+
+.welcome p {
+  margin: 0;
+}
+
+.welcome-date {
+  font-weight: 600;
+}

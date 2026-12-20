@@ -1,12 +1,12 @@
-import { SystemStatus } from '../features/system-status/SystemStatus';
+import { Dashboard } from '../features/dashboard/Dashboard';
+import { Welcome } from '../features/dashboard/Welcome';
 
 export function HomePage() {
   return (
     <>
-      <title>NEXUS</title>
-      <h1>NEXUS</h1>
-      <p className="muted">Your personal command centre.</p>
-      <SystemStatus />
+      <title>Home · NEXUS</title>
+      <Welcome />
+      <Dashboard />
     </>
   );
 }
