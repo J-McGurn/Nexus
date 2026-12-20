@@ -1,0 +1,37 @@
+# NEXUS
+
+NEXUS is a personal command centre: one connected place for tasks, notes, projects and calendar, presented through a configurable home dashboard.
+
+It is a solo project. It is single-user today, with data private to each account.
+
+## Current state
+
+The repository contains the development foundation. No user-facing features are implemented yet.
+
+## Getting started
+
+Requires Docker Desktop. Create your local configuration and set a password in `.env`:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Start PostgreSQL:
+
+```powershell
+docker compose up -d
+```
+
+PostgreSQL is then available on `localhost`, port 5433 by default (set by `POSTGRES_PORT` in `.env`).
+
+## Documentation
+
+- [Local database](docs/operations/local-database.md)
+- [Database backup and restore](docs/operations/database-backup-restore.md)
+- [Technical architecture](docs/architecture/TECHNICAL-ARCHITECTURE.md)
+- [Architecture decision records](docs/adr/README.md)
+- [Agent and contributor instructions](AGENTS.md)
+
+## Licence
+
+No licence has been granted. All rights are reserved.
