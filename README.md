@@ -6,7 +6,7 @@ It is a solo project. It is single-user today, with data private to each account
 
 ## Current state
 
-The repository contains the development foundation. No user-facing features are implemented yet.
+The repository contains the development foundation: the local database and the ASP.NET Core backend skeleton, whose only endpoint is a database health check. No user-facing features are implemented yet.
 
 ## Getting started
 
@@ -24,10 +24,13 @@ docker compose up -d
 
 PostgreSQL is then available on `localhost`, port 5433 by default (set by `POSTGRES_PORT` in `.env`).
 
+To run or test the backend, which also requires the .NET 10 SDK, see [Backend development](docs/operations/backend-development.md).
+
 ## Documentation
 
 - [Local database](docs/operations/local-database.md)
 - [Database backup and restore](docs/operations/database-backup-restore.md)
+- [Backend development](docs/operations/backend-development.md)
 - [Technical architecture](docs/architecture/TECHNICAL-ARCHITECTURE.md)
 - [Architecture decision records](docs/adr/README.md)
 - [Agent and contributor instructions](AGENTS.md)

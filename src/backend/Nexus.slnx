@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="../../tests/backend/Nexus.Api.Tests/Nexus.Api.Tests.csproj" />
+  <Project Path="Nexus.Api/Nexus.Api.csproj" />
+  <Project Path="Nexus.Application/Nexus.Application.csproj" />
+  <Project Path="Nexus.Domain/Nexus.Domain.csproj" />
+  <Project Path="Nexus.Infrastructure/Nexus.Infrastructure.csproj" />
+</Solution>
