@@ -25,7 +25,7 @@ This document describes the agreed technical architecture of NEXUS. Where a capa
 | End-to-end tests | Playwright | Critical user journeys (see section 14) |
 | Source control | Git and GitHub | Pull-request workflow |
 
-Package versions are pinned centrally in `Directory.Packages.props`.
+Backend package versions are pinned centrally in `Directory.Packages.props`. Frontend package versions are pinned exactly in `src/frontend/package.json`, with `package-lock.json` committed.
 
 ## 3. Architecture style
 
@@ -62,10 +62,9 @@ NEXUS/
 │   └── db/                database backup and restore scripts
 ├── src/
 │   ├── backend/           .NET solution (Nexus.slnx) and the four backend projects
-│   └── frontend/          React + TypeScript + Vite application (Not yet implemented)
+│   └── frontend/          React + TypeScript + Vite application, with its tests beside the source
 └── tests/
     ├── backend/           backend test project (Nexus.Api.Tests)
-    ├── frontend/          frontend tests (Not yet implemented)
     └── e2e/               end-to-end tests (Not yet implemented)
 ```
 
@@ -123,6 +122,16 @@ Authentication: **Not yet implemented.** The approach is documented in an ADR on
 - Loading, empty, error and success states are handled for every data-backed view.
 - Global state libraries are not used until shared state justifies one.
 
+Implemented so far:
+
+- Routing with React Router: the home page (`/`) and a not-found page. Pages share an application shell with a skip link, a header and a `main` landmark.
+- The service layer is `shared/api/http.ts`. It accepts only relative `/api/` paths, checks each response body with a parse function, and reports failures, including Problem Details responses, as `ApiError`.
+- One feature, `system-status`, calls `GET /api/v1/health` and shows loading, success and error states. No other feature exists.
+- Styling is plain CSS with semantic design tokens (`src/styles/tokens.css`). The light and dark values follow the operating system setting, and the colour pairs meet WCAG AA contrast. There is no theme switcher and no shared UI component library yet.
+- The browser tab title is set per page.
+
+See [Frontend development](../operations/frontend-development.md).
+
 ## 10. Dashboard architecture
 
 **Not yet implemented.** The agreed design is:
@@ -156,16 +165,16 @@ Constraints that apply when they are introduced:
 ## 13. Development environment
 
 - **Database:** PostgreSQL runs in a Docker container through Docker Compose. Docker Desktop is required.
-- **Backend and frontend:** run natively on Windows.
+- **Backend and frontend:** run natively on Windows. The frontend needs Node.js 22.18 or later.
 - **Configuration:** environment-based. Secrets are never committed. Local backend secrets use `dotnet user-secrets`. The database connection string is `ConnectionStrings:Nexus`, and the API fails to start without it.
-- **Frontend routing:** Vite's development proxy forwards `/api` to the backend.
+- **Frontend routing:** Vite's development proxy forwards `/api` to the backend, at `http://localhost:5012` unless `NEXUS_API_URL` is set.
 
-Setup steps are in the [README](../../README.md). Backend setup, run and test commands are in [Backend development](../operations/backend-development.md).
+Setup steps are in the [README](../../README.md). Backend and frontend setup, run and test commands are in [Backend development](../operations/backend-development.md) and [Frontend development](../operations/frontend-development.md).
 
 ## 14. Testing
 
 - Backend tests run against a separate local PostgreSQL test database. Testcontainers is not used. The test project is `tests/backend/Nexus.Api.Tests` (xUnit v3, run through Microsoft.Testing.Platform). It currently covers project dependency direction, startup configuration, the health endpoint, API conventions (including Problem Details for unhandled exceptions) and test database isolation. The test connection string is `ConnectionStrings:NexusTest`, and tests refuse to run against any database other than `nexus_test`. See [Backend development](../operations/backend-development.md).
-- Frontend tests use Vitest and Testing Library.
+- Frontend tests use Vitest and Testing Library, run with jsdom, and sit beside the source as `*.test.ts(x)`. They stub `fetch` and need neither the backend nor the database. They currently cover the HTTP client, the system-status feature, routing and the application shell. See [Frontend development](../operations/frontend-development.md).
 - Coverage areas: domain and application rules; API validation and authentication; cross-user data isolation; task and project relationships; dashboard layout validation; calendar date and time handling; frontend components and feature behaviour.
 - End-to-end tests (Playwright) cover critical journeys. **Not yet implemented.**
 
