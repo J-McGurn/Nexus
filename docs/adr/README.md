@@ -1,0 +1,22 @@
+# Architecture Decision Records
+
+Architecture decision records (ADRs) record technical decisions that have been accepted for NEXUS. Only accepted decisions are stored here.
+
+## Index
+
+| ADR | Title | Status | Date |
+|---|---|---|---|
+| [0001](0001-technology-stack-and-modular-monolith.md) | Technology stack and modular monolith | Accepted | 2026-12-20 |
+
+## Format
+
+Each ADR contains:
+
+- **Title** and number, in the form `NNNN-short-title.md`.
+- **Status:** Accepted, or Superseded by a later ADR.
+- **Date** of acceptance.
+- **Context:** the forces and constraints behind the decision.
+- **Decision:** what was decided.
+- **Consequences:** the results, benefits and trade-offs.
+
+Record decisions that materially affect future work. Do not write ADRs for trivial implementation choices.

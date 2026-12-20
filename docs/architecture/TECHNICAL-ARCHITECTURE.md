@@ -1,0 +1,177 @@
+# NEXUS Technical Architecture
+
+This document describes the agreed technical architecture of NEXUS. Where a capability is not yet implemented, it is labelled **Not yet implemented**. Decisions are recorded in [ADRs](../adr/README.md).
+
+## 1. Goals
+
+- Desktop-focused responsive web application first; other clients may be added later.
+- Understandable by a solo developer working with AI coding assistants.
+- Private, isolated accounts for individual users.
+- Connected modules (tasks, projects, notes, calendar) without a tightly coupled codebase.
+- A configurable dashboard.
+- Low-cost, local-first development. No paid hosting is required.
+
+## 2. Technology stack
+
+| Layer | Technology | Notes |
+|---|---|---|
+| Frontend | React, TypeScript, Vite | Feature-oriented single-page application |
+| Backend | ASP.NET Core Web API on .NET 10 (LTS) | Modular monolith |
+| Persistence | Entity Framework Core 10 with Npgsql.EntityFrameworkCore.PostgreSQL 10.x | Migrations and explicit relationships |
+| Database | PostgreSQL 18, run in a Docker container for development | Relational integrity |
+| API | REST with OpenAPI | Routes versioned under `/api/v1/` |
+| Backend tests | xUnit | Domain, application and API tests |
+| Frontend tests | Vitest with Testing Library | Component and feature tests |
+| End-to-end tests | Playwright | Critical user journeys (see section 14) |
+| Source control | Git and GitHub | Pull-request workflow |
+
+Package versions are pinned in the project files.
+
+## 3. Architecture style
+
+NEXUS is a **modular monolith**: one deployable backend and one relational database, with clear internal module boundaries.
+
+Microservices, message brokers and container orchestration are not used.
+
+### Backend projects
+
+| Project | Responsibility |
+|---|---|
+| `Nexus.Api` | HTTP endpoints, authentication configuration, request and response mapping, OpenAPI |
+| `Nexus.Application` | Use cases, validation, application interfaces and orchestration |
+| `Nexus.Domain` | Entities, value objects and business rules |
+| `Nexus.Infrastructure` | EF Core, database access and implementations of Application interfaces |
+
+Dependencies point inward. `Nexus.Domain` does not depend on ASP.NET Core, EF Core or provider SDKs.
+
+## 4. Repository layout
+
+```text
+NEXUS/
+├── docker-compose.yml     PostgreSQL service
+├── docker/                container initialisation scripts
+├── backups/               database backups (git-ignored)
+├── docs/
+│   ├── architecture/      this document
+│   ├── adr/               architecture decision records
+│   └── operations/        operational procedures
+├── scripts/
+│   └── db/                database backup and restore scripts
+├── src/
+│   ├── backend/           .NET solution and projects (Not yet implemented)
+│   └── frontend/          React + TypeScript + Vite application (Not yet implemented)
+└── tests/
+    ├── backend/           backend test projects (Not yet implemented)
+    ├── frontend/          frontend tests (Not yet implemented)
+    └── e2e/               end-to-end tests (Not yet implemented)
+```
+
+## 5. Module boundaries
+
+Backend modules own their application use cases and persistence rules. Cross-module workflows are explicit and do not bypass another module's rules by writing to its data directly.
+
+Module status:
+
+| Module | Status |
+|---|---|
+| Identity and user preferences | Not yet implemented |
+| Tasks | Not yet implemented |
+| Notes | Not yet implemented |
+| Projects | Not yet implemented |
+| Calendar | Not yet implemented |
+| Dashboard configuration | Not yet implemented |
+
+Modules are added to the codebase as they are implemented.
+
+## 6. Identity and data isolation
+
+- Every user-owned query and mutation enforces ownership on the server.
+- The current user is derived from the validated server-side authentication context. A client-supplied user ID is never trusted to establish ownership.
+- Password hashing, token issuance and session security are not implemented from scratch.
+- Tests must prove that one account cannot read, modify or delete another account's data.
+
+Authentication: **Not yet implemented.** The approach is documented in an ADR once it has been accepted.
+
+## 7. Persistence and data modelling
+
+- Schema changes use EF Core migrations. Deployed databases are never created with `EnsureCreated`.
+- The first migration is created together with the first database entity.
+- Foreign keys, unique constraints, indexes and delete behaviour are defined deliberately for each entity.
+- Instants are stored in UTC. Timezone identifiers are retained where recurring local-time behaviour requires them.
+- Multi-entity operations that must succeed or fail together use database transactions.
+- Financial values, when introduced, use decimal types with explicit currency codes.
+
+## 8. API conventions
+
+- Routes are versioned under `/api/v1/`.
+- Endpoints accept and return DTOs. EF Core entities are never exposed.
+- Input is validated at the API and application boundaries.
+- Errors use Problem Details.
+- Every user-specific endpoint applies authentication and ownership checks.
+- The OpenAPI document describes the API.
+
+## 9. Frontend architecture
+
+- The application is a single-page application built with React, TypeScript and Vite.
+- It is organised by feature under `src/frontend/src/features/`. Shared UI primitives belong in the design system and shared components.
+- API calls go through a consistent service layer, using relative `/api/...` paths.
+- In development, Vite proxies `/api` to the ASP.NET Core backend. The frontend does not hard-code a backend origin.
+- Loading, empty, error and success states are handled for every data-backed view.
+- Global state libraries are not used until shared state justifies one.
+
+## 10. Dashboard architecture
+
+**Not yet implemented.** The agreed design is:
+
+- A widget registry. Each widget registers a stable key, metadata, supported size variants, configuration defaults and a render component. The dashboard resolves saved widget instances against the registry.
+- Per-user layout configuration, validated on the server and stored with a schema version. Unknown widget types are tolerated.
+- Constrained grid placement with supported size variants. Keyboard and non-drag alternatives are provided for rearranging widgets.
+- Semantic design tokens for surfaces, text, borders, spacing, typography and accent colours, with light and dark themes. Users choose theme and accent preferences, not CSS.
+
+## 11. Calendar and time model
+
+**Not yet implemented.** Calendar handling must account for:
+
+- UTC instants versus local dates and all-day events.
+- The user's timezone.
+- Stable event identifiers.
+- Distinguishing native events from task deadlines and other derived items, without duplicating records.
+
+## 12. Integrations and AI
+
+No external integrations and no AI features are implemented.
+
+Constraints that apply when they are introduced:
+
+- Each integration defines its source of truth and whether it is read-only or read-write.
+- Provider-specific code lives in infrastructure behind application-layer interfaces.
+- Credentials are stored securely, and only the minimum scopes are requested.
+- AI components are confined to data the current user is authorised to access. A model never receives unrestricted database or SQL access.
+- Model output is treated as untrusted input, validated on the server, and consequential changes require user confirmation.
+
+## 13. Development environment
+
+- **Database:** PostgreSQL runs in a Docker container through Docker Compose. Docker Desktop is required.
+- **Backend and frontend:** run natively on Windows.
+- **Configuration:** environment-based. Secrets are never committed. Local backend secrets use `dotnet user-secrets`.
+- **Frontend routing:** Vite's development proxy forwards `/api` to the backend.
+
+Setup steps are in the [README](../../README.md).
+
+## 14. Testing
+
+- Backend tests run against a separate local PostgreSQL test database. Testcontainers is not used.
+- Frontend tests use Vitest and Testing Library.
+- Coverage areas: domain and application rules; API validation and authentication; cross-user data isolation; task and project relationships; dashboard layout validation; calendar date and time handling; frontend components and feature behaviour.
+- End-to-end tests (Playwright) cover critical journeys. **Not yet implemented.**
+
+## 15. Operations
+
+- Local database backup and restore verification are performed with PowerShell scripts that run `pg_dump` and `pg_restore` inside the PostgreSQL container. Backups are written to the git-ignored `backups/` folder, and restores are verified in a separate scratch database. See [Database backup and restore](../operations/database-backup-restore.md).
+- The local database setup is described in [Local database](../operations/local-database.md).
+- Backups are manual. Scheduled or automated backups are **not yet implemented**.
+- There is no hosted deployment. Deployment, HTTPS, secrets management and monitoring are **not yet implemented**.
+
+## 16. Architecture decision records
+
+ADRs are stored in [docs/adr](../adr/README.md). Each accepted decision records its context, the decision, its consequences and its date.
