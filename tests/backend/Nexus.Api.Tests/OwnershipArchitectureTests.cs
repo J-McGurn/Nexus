@@ -44,7 +44,7 @@ public class OwnershipArchitectureTests
             Assert.False(owner.IsNullable);
             Assert.Equal(PropertySaveBehavior.Throw, owner.GetAfterSaveBehavior());
             Assert.Contains(entityType.GetForeignKeys(), fk =>
-                fk.Properties.Single() == owner && fk.PrincipalEntityType.ClrType.Name == "NexusUser" && fk.DeleteBehavior == DeleteBehavior.Cascade);
+                fk.Properties.Count == 1 && fk.Properties[0] == owner && fk.PrincipalEntityType.ClrType.Name == "NexusUser" && fk.DeleteBehavior == DeleteBehavior.Cascade);
         }
     }
 
