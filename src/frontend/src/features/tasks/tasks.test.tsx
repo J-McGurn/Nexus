@@ -186,6 +186,25 @@ describe('the tasks page', () => {
     ).toBeInTheDocument();
   });
 
+  it('keeps focus on a row when two tasks are completed in quick succession', async () => {
+    const user = userEvent.setup();
+    const api = setUp();
+    api.modules.addTask(me, { title: 'One', dueDate: '2030-01-01' });
+    api.modules.addTask(me, { title: 'Two', dueDate: '2030-01-02' });
+    api.modules.addTask(me, { title: 'Three', dueDate: '2030-01-03' });
+    renderApp('/tasks');
+    await list();
+    const release = api.holdOnce('POST', /\/complete$/);
+
+    await user.click(box('One'));
+    await user.click(box('Two'));
+    await waitFor(async () => expect(await titles()).toEqual(['One', 'Three']));
+    release();
+
+    await waitFor(async () => expect(await titles()).toEqual(['Three']));
+    expect(document.body).not.toHaveFocus();
+  });
+
   it('reopens a completed task where completed ones are shown', async () => {
     const user = userEvent.setup();
     const api = setUp();
@@ -459,6 +478,10 @@ describe('a task’s page', () => {
       'This task was changed elsewhere.',
     );
     expect(within(dialog).getByLabelText(/^Title/)).toHaveValue('Order tiles');
+    // The page behind already shows the record as it is now, even if the dialog is cancelled.
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Theirs' }),
+    ).toBeInTheDocument();
     await user.click(
       within(dialog).getByRole('button', { name: 'Load the latest version' }),
     );

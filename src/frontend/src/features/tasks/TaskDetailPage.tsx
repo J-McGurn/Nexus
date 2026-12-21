@@ -182,6 +182,7 @@ function TaskView({ task, onChanged }: { task: Task; onChanged: () => void }) {
         open={editing}
         task={task}
         onClose={() => setEditing(false)}
+        onConflict={onChanged}
         onSaved={() => {
           setEditing(false);
           announce('Task saved.');

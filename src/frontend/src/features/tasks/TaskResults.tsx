@@ -44,7 +44,11 @@ export function TaskResults({
   // version that was on screen, so it is ignored as soon as newer data is shown.
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const container = useRef<HTMLDivElement>(null);
-  const toggled = useRef<{ id: string; index: number } | null>(null);
+  const toggled = useRef<{
+    id: string;
+    index: number;
+    version: string;
+  } | null>(null);
 
   const tasks = state.kind === 'success' ? state.value.items : null;
   const paged = state.kind === 'success' ? state.value : lastValue;
@@ -66,7 +70,13 @@ export function TaskResults({
   // took its place, or on the list when there is none.
   useEffect(() => {
     const last = toggled.current;
-    if (!last || !tasks || tasks.some((task) => task.id === last.id)) return;
+    if (!last || !tasks) return;
+    const still = tasks.find((task) => task.id === last.id);
+    if (still) {
+      // Forget it once the list shows the change and the task is still there.
+      if (still.version !== last.version) toggled.current = null;
+      return;
+    }
     toggled.current = null;
     if (document.activeElement && document.activeElement !== document.body) {
       return;
@@ -82,7 +92,7 @@ export function TaskResults({
   async function toggle(task: Task, index: number, completed: boolean) {
     if (pending.has(task.id)) return;
     const key = `${task.id}:${task.version}`;
-    toggled.current = { id: task.id, index };
+    toggled.current = { id: task.id, index, version: task.version };
     setProblem(null);
     setAnnouncement('');
     setPending((current) => new Set(current).add(task.id));

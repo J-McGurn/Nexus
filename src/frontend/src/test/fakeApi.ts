@@ -70,7 +70,7 @@ export class FakeApi {
   private interceptions: {
     method: string;
     path: RegExp;
-    respond: () => Promise<Response> | Response;
+    respond: (request: RecordedRequest) => Promise<Response> | Response;
   }[] = [];
   private readonly registrationEnabled: boolean;
 
@@ -106,7 +106,7 @@ export class FakeApi {
   once(
     method: string,
     path: RegExp,
-    respond: () => Promise<Response> | Response,
+    respond: (request: RecordedRequest) => Promise<Response> | Response,
   ) {
     this.interceptions.push({ method, path, respond });
   }
@@ -117,14 +117,8 @@ export class FakeApi {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    this.once(method, path, async () => {
+    this.once(method, path, async (request) => {
       await gate;
-      const request = [...this.requests]
-        .reverse()
-        .find(
-          (candidate) =>
-            candidate.method === method && path.test(candidate.path),
-        )!;
       return this.handle(method, request.path, request.body, request.token);
     });
     return () => release();
@@ -151,18 +145,19 @@ export class FakeApi {
         typeof init?.body === 'string'
           ? (JSON.parse(init.body) as unknown)
           : undefined;
-      this.requests.push({
+      const request = {
         method,
         path,
         body,
         token: headers.get('X-XSRF-TOKEN'),
-      });
+      };
+      this.requests.push(request);
       const index = this.interceptions.findIndex(
         (entry) => entry.method === method && entry.path.test(path),
       );
       if (index >= 0) {
         const [entry] = this.interceptions.splice(index, 1);
-        return entry!.respond();
+        return entry!.respond(request);
       }
       return this.handle(method, path, body, headers.get('X-XSRF-TOKEN'));
     },

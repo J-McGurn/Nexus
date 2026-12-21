@@ -172,6 +172,7 @@ function ProjectView({
         open={editing}
         project={project}
         onClose={() => setEditing(false)}
+        onConflict={onChanged}
         onSaved={() => {
           setEditing(false);
           announce('Project saved.');

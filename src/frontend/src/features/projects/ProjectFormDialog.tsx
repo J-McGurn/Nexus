@@ -12,6 +12,8 @@ interface ProjectFormDialogProps {
   /** The project being edited. Without one, the form creates a project. */
   project?: Project;
   onClose: () => void;
+  /** Told when the record turns out to have changed, so that the page behind can show it as it is now. */
+  onConflict?: () => void;
   onSaved: (project: Project) => void;
 }
 
@@ -19,6 +21,7 @@ export function ProjectFormDialog({
   open,
   project,
   onClose,
+  onConflict,
   onSaved,
 }: ProjectFormDialogProps) {
   return (
@@ -28,7 +31,12 @@ export function ProjectFormDialog({
       title={project ? 'Edit project' : 'New project'}
     >
       {/* Rendered only while the dialog is open, so every opening starts from the current values. */}
-      <ProjectForm project={project} onClose={onClose} onSaved={onSaved} />
+      <ProjectForm
+        project={project}
+        onClose={onClose}
+        onConflict={onConflict}
+        onSaved={onSaved}
+      />
     </Dialog>
   );
 }
@@ -38,6 +46,7 @@ const noFailure: FormFailure = { fields: {}, form: null, conflict: false };
 function ProjectForm({
   project,
   onClose,
+  onConflict,
   onSaved,
 }: Omit<ProjectFormDialogProps, 'open'>) {
   const [name, setName] = useState(project?.name ?? '');
@@ -85,7 +94,9 @@ function ProjectForm({
       onSaved(saved);
     } catch (error) {
       setPending(false);
-      fail(toFormFailure(error, ['name', 'description']));
+      const next = toFormFailure(error, ['name', 'description']);
+      if (next.conflict) onConflict?.();
+      fail(next);
     }
   }
 

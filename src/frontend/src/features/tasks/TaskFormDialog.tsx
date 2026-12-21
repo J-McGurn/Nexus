@@ -25,6 +25,8 @@ interface TaskFormDialogProps {
   /** The project a new task starts in, when it is added from a project's page. */
   defaultProject?: { id: string; name: string };
   onClose: () => void;
+  /** Told when the record turns out to have changed, so that the page behind can show it as it is now. */
+  onConflict?: () => void;
   onSaved: (task: Task) => void;
 }
 
@@ -67,6 +69,7 @@ function TaskForm({
   task,
   defaultProject,
   onClose,
+  onConflict,
   onSaved,
 }: Omit<TaskFormDialogProps, 'open'>) {
   const [values, setValues] = useState(() => valuesOf(task, defaultProject));
@@ -149,7 +152,9 @@ function TaskForm({
       onSaved(saved);
     } catch (error) {
       setPending(false);
-      fail(toFormFailure(error, fieldOrder));
+      const next = toFormFailure(error, fieldOrder);
+      if (next.conflict) onConflict?.();
+      fail(next);
     }
   }
 
