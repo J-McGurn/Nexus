@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
+  accountStorageKey,
+  stubbedUser,
   accentColour,
   accents,
   appearanceDialog,
@@ -265,12 +267,26 @@ test.describe('Persistence', () => {
     expect(await tokenColour(page, '--color-accent')).toBe(
       accentColour.dark.violet,
     );
+    // Signed in, the choice is kept with the account and cached with the account's identifier. The device's own
+    // choice, which an anonymous visitor would see, is not changed.
+    expect(
+      await page.evaluate(
+        (key) => window.localStorage.getItem(key),
+        accountStorageKey,
+      ),
+    ).toBe(
+      JSON.stringify({
+        userId: stubbedUser.id,
+        theme: 'dark',
+        accent: 'violet',
+      }),
+    );
     expect(
       await page.evaluate(
         (key) => window.localStorage.getItem(key),
         storageKey,
       ),
-    ).toBe(JSON.stringify({ theme: 'dark', accent: 'violet' }));
+    ).toBeNull();
 
     await openAppearance(page);
     await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked();

@@ -43,12 +43,19 @@ The `postgres` service reports `healthy` when it accepts connections. The health
 |---|---|
 | Value of `POSTGRES_DB` (`nexus_dev` in `.env.example`) | Development data |
 | `nexus_test` | Automated backend tests. Kept separate from development data |
+| `nexus_e2e` | The end-to-end journeys that use the real API (`npm run e2e:integration`). Optional, and kept separate from development data |
 | `nexus_restore_*` | Temporary scratch databases created and removed by the restore verification script |
 
 The test database is created by `docker/postgres/init/01-create-test-database.sql`. PostgreSQL runs initialisation scripts only when the data volume is first created. To add the test database to a volume that already exists, run:
 
 ```powershell
 docker compose exec -T postgres sh -c 'createdb -U $POSTGRES_USER nexus_test'
+```
+
+`nexus_e2e` is not created by the initialisation script. Create it the same way when you want to run the integration end-to-end tests. Its tables are created by the migrations, which the test run applies. See [Frontend development](frontend-development.md).
+
+```powershell
+docker compose exec -T postgres sh -c 'createdb -U $POSTGRES_USER nexus_e2e'
 ```
 
 ## Storage and network

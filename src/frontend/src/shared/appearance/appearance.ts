@@ -16,8 +16,18 @@ export const defaultAppearance: Appearance = {
   accent: 'blue',
 };
 
-/** The browser storage key. The value is held on this device only, and is not personal data. */
+/**
+ * The browser storage key of the device appearance: what an anonymous visitor chose on this device. The value is
+ * held on this device only, and is not personal data.
+ */
 export const storageKey = 'nexus.appearance';
+
+/**
+ * The browser storage key of the signed-in user's appearance, kept so that the page can paint it before the
+ * account's preferences arrive. It records whose it is, so that another account never starts from it. It is removed
+ * when the user signs out, and it is a cache: the account's preferences on the server are the authority.
+ */
+export const accountStorageKey = 'nexus.appearance.account';
 
 function isOneOf<Value extends string>(
   values: readonly Value[],
@@ -33,16 +43,72 @@ function isOneOf<Value extends string>(
 export function readAppearance(
   storage: Pick<Storage, 'getItem'> | null,
 ): Appearance {
+  return readSaved(storage, storageKey)?.appearance ?? defaultAppearance;
+}
+
+/** True when `candidate` is a theme this application knows. */
+export function isTheme(candidate: unknown): candidate is Theme {
+  return isOneOf(themes, candidate);
+}
+
+/** True when `candidate` is an accent this application knows. */
+export function isAccent(candidate: unknown): candidate is Accent {
+  return isOneOf(accents, candidate);
+}
+
+function readSaved(
+  storage: Pick<Storage, 'getItem'> | null,
+  key: string,
+): { appearance: Appearance; userId: unknown } | null {
   try {
-    const saved: unknown = JSON.parse(storage?.getItem(storageKey) ?? 'null');
-    if (typeof saved !== 'object' || saved === null) return defaultAppearance;
-    const { theme, accent } = saved as Record<string, unknown>;
+    const saved: unknown = JSON.parse(storage?.getItem(key) ?? 'null');
+    if (typeof saved !== 'object' || saved === null) return null;
+    const { theme, accent, userId } = saved as Record<string, unknown>;
     return {
-      theme: isOneOf(themes, theme) ? theme : defaultAppearance.theme,
-      accent: isOneOf(accents, accent) ? accent : defaultAppearance.accent,
+      appearance: {
+        theme: isTheme(theme) ? theme : defaultAppearance.theme,
+        accent: isAccent(accent) ? accent : defaultAppearance.accent,
+      },
+      userId,
     };
   } catch {
-    return defaultAppearance;
+    return null;
+  }
+}
+
+/** The cached appearance of the signed-in user, and whose it is, or null when there is none. */
+export function readAccountAppearance(
+  storage: Pick<Storage, 'getItem'> | null,
+): { userId: string; appearance: Appearance } | null {
+  const saved = readSaved(storage, accountStorageKey);
+  if (!saved || typeof saved.userId !== 'string' || saved.userId === '') {
+    return null;
+  }
+  return { userId: saved.userId, appearance: saved.appearance };
+}
+
+export function writeAccountAppearance(
+  storage: Pick<Storage, 'setItem'> | null,
+  userId: string,
+  appearance: Appearance,
+): void {
+  try {
+    storage?.setItem(
+      accountStorageKey,
+      JSON.stringify({ userId, ...appearance }),
+    );
+  } catch {
+    // Not caching is acceptable: the page just paints the device appearance first.
+  }
+}
+
+export function clearAccountAppearance(
+  storage: Pick<Storage, 'removeItem'> | null,
+): void {
+  try {
+    storage?.removeItem(accountStorageKey);
+  } catch {
+    // Storage is blocked, so nothing was cached.
   }
 }
 

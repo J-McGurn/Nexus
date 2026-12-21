@@ -1,7 +1,12 @@
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Nexus.Application.Identity;
+using Nexus.Application.Preferences;
+using Nexus.Infrastructure.Identity;
 using Nexus.Infrastructure.Persistence;
+using Nexus.Infrastructure.Preferences;
 
 namespace Nexus.Infrastructure;
 
@@ -21,11 +26,60 @@ public static class DependencyInjection
                 "See docs/operations/backend-development.md.");
         }
 
-        services.AddDbContext<NexusDbContext>(options => options.UseNpgsql(connectionString));
+        services.AddNexusDbContext(connectionString);
+        services.AddNexusIdentity();
+
+        services.AddSingleton(TimeProvider.System);
+        services.AddScoped<IAccountRegistrar, AccountRegistrar>();
+        services.AddScoped<IUserPreferencesService, UserPreferencesService>();
 
         services.AddHealthChecks()
             .AddDbContextCheck<NexusDbContext>(DatabaseHealthCheckName, customTestQuery: CheckDatabaseAsync);
 
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the database context. It is public so that the tests, which must be bound to the test database
+    /// whatever the configuration contains, register the same context with their own connection string.
+    /// Migrations are applied by the operator (<c>dotnet ef database update</c>), never at startup.
+    /// </summary>
+    public static IServiceCollection AddNexusDbContext(
+        this IServiceCollection services, string connectionString, Action<DbContextOptionsBuilder>? configure = null)
+    {
+        services.AddDbContext<NexusDbContext>(options =>
+        {
+            options.UseNpgsql(connectionString);
+            configure?.Invoke(options);
+        });
+        return services;
+    }
+
+    /// <summary>
+    /// Registers Identity's user manager and EF Core stores with the agreed password policy. The API adds the
+    /// sign-in manager and the cookie, because they depend on the web framework.
+    /// </summary>
+    public static IServiceCollection AddNexusIdentity(this IServiceCollection services)
+    {
+        services
+            .AddIdentityCore<NexusUser>(options =>
+            {
+                options.User.RequireUniqueEmail = true;
+
+                // Length only. No composition rules. The maximum is added by MaximumLengthPasswordValidator.
+                options.Password.RequiredLength = PasswordPolicy.MinimumLength;
+                options.Password.RequireDigit = false;
+                options.Password.RequireLowercase = false;
+                options.Password.RequireUppercase = false;
+                options.Password.RequireNonAlphanumeric = false;
+                options.Password.RequiredUniqueChars = 1;
+
+                // Identity's other defaults are kept, including lockout after repeated failed sign-ins.
+                options.Lockout.AllowedForNewUsers = true;
+            })
+            .AddEntityFrameworkStores<NexusDbContext>();
+
+        services.AddScoped<IPasswordValidator<NexusUser>, MaximumLengthPasswordValidator>();
         return services;
     }
 

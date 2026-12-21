@@ -36,7 +36,7 @@ const accentOptions = accents.map((accent) => ({
 /** A header button that opens the dialog for choosing the theme and accent colour. */
 export function AppearanceDialog() {
   const [open, setOpen] = useState(false);
-  const { appearance, setAppearance } = useAppearance();
+  const { appearance, setAppearance, storage, saveFailed } = useAppearance();
 
   return (
     <>
@@ -47,13 +47,23 @@ export function AppearanceDialog() {
         onClick={() => setOpen(true)}
       >
         <Icon name="appearance" />
-        Appearance
+        <span className="header-action-label">Appearance</span>
       </Button>
       <Dialog open={open} onClose={() => setOpen(false)} title="Appearance">
         <p className="muted">
-          Changes apply straight away. They are saved in this browser, on this
-          device.
+          {storage === 'account'
+            ? 'Changes apply straight away. They are saved to your account, so they follow you to every device you sign in on.'
+            : 'Changes apply straight away. They are saved in this browser, on this device.'}
         </p>
+        {saveFailed && (
+          <p role="alert" className="form-error">
+            <Icon name="warning" />
+            <span>
+              Your account could not be updated, so this change applies on this
+              device only for now. Try changing it again later.
+            </span>
+          </p>
+        )}
         <RadioGroup
           legend="Theme"
           options={themeOptions}

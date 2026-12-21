@@ -124,15 +124,16 @@ test.describe('Navigation on a narrow screen', () => {
     await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false');
   });
 
-  test('has a tab order of Menu, brand, Appearance, then the navigation', async ({
+  test('has a tab order of Menu, brand, Appearance, Account, then the navigation', async ({
     page,
   }) => {
     await menuButton(page).click();
     await menuButton(page).focus();
 
-    expect(await tabThrough(page, 4)).toEqual([
+    expect(await tabThrough(page, 5)).toEqual([
       'NEXUS',
       'Appearance',
+      'Account',
       'Home',
       'Try again',
     ]);

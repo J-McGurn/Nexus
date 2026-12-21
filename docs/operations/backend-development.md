@@ -23,7 +23,51 @@ Tests, using the separate `nexus_test` database:
 dotnet user-secrets set "ConnectionStrings:NexusTest" "Host=localhost;Port=5433;Database=nexus_test;Username=nexus;Password=<POSTGRES_PASSWORD>" --project tests/backend/Nexus.Api.Tests
 ```
 
-The environment variables `ConnectionStrings__Nexus` and `ConnectionStrings__NexusTest` work in place of user secrets. The API refuses to start without `ConnectionStrings:Nexus`.
+The environment variables `ConnectionStrings__Nexus` and `ConnectionStrings__NexusTest` work in place of user secrets. They take precedence over user secrets. The API refuses to start without `ConnectionStrings:Nexus`.
+
+## Apply the migrations
+
+The API never changes the database schema when it starts. Apply the migrations yourself, with the EF Core command-line tool, which the repository pins in `dotnet-tools.json`. Run these from the repository root:
+
+```powershell
+dotnet tool restore
+```
+
+```powershell
+dotnet ef database update --project src/backend/Nexus.Infrastructure --startup-project src/backend/Nexus.Api
+```
+
+The tool starts the API's host to find the database, so `ConnectionStrings:Nexus` (user secrets or the environment variable) decides which database it changes. **Check which database that is before running the command.** Migrations are additive and are applied in order. To see what a migration will run without running it:
+
+```powershell
+dotnet ef migrations script --idempotent --project src/backend/Nexus.Infrastructure --startup-project src/backend/Nexus.Api
+```
+
+To add a migration after changing the model:
+
+```powershell
+dotnet ef migrations add <Name> --project src/backend/Nexus.Infrastructure --startup-project src/backend/Nexus.Api --output-dir Persistence/Migrations
+```
+
+Review the generated migration before using it. A test fails if the model has changes that no migration contains. The API project carries `Microsoft.EntityFrameworkCore.Design` privately (`PrivateAssets="all"`), because the tool needs an executable startup project. The first migration, `InitialIdentityAndPreferences`, creates ASP.NET Core Identity's full store schema and the `UserPreferences` table. To try a migration without touching the development database, apply it to an empty database of your own, for example a second PostgreSQL container with its own volume and port.
+
+## Accounts and local sign-in
+
+Registration is enabled in the Development environment, which is what `dotnet run` uses, and disabled in every other environment. To create the first account locally, run the API and the frontend (see [Frontend development](frontend-development.md)), open `http://localhost:5173` and choose "Create an account". The address is stored unverified. There is no password recovery and no email verification, so keep the password. Passwords are 12 to 128 characters.
+
+## Configuration
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ConnectionStrings:Nexus` | none | Database connection string. Required |
+| `Registration:Enabled` | `false`, and `true` in Development | Whether the registration endpoint exists |
+| `RateLimiting:SignIn:PermitLimit`, `RateLimiting:SignIn:Window` | `10`, `00:01:00` | Sign-in requests allowed per client IP address in each window |
+| `RateLimiting:Registration:PermitLimit`, `RateLimiting:Registration:Window` | `5`, `01:00:00` | Registration requests allowed per client IP address in each window |
+| `ForwardedHeaders:KnownProxies`, `ForwardedHeaders:KnownNetworks` | none | Addresses (and networks, as `10.0.0.0/8`) of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are trusted. With neither set, the headers are ignored |
+
+A limit must be at least 1, and a window between one second and one day, or the API does not start. In an environment variable, nested names use a double underscore, for example `RateLimiting__SignIn__PermitLimit`.
+
+Outside Development, the session and antiforgery cookies are `Secure`, and the API refuses to issue the antiforgery cookie on a request that is not HTTPS. A deployment behind a TLS-terminating proxy must list that proxy in `ForwardedHeaders`. Hosted deployment is **not yet implemented**.
 
 ## Run the API
 
@@ -36,7 +80,16 @@ The API listens on `http://localhost:5012` (see `Properties/launchSettings.json`
 | Endpoint | Description |
 |---|---|
 | `GET /api/v1/health` | Opens a connection to PostgreSQL. Returns `200` with the status of each check, or `503` as Problem Details if the database is unreachable. Checks time out after five seconds |
+| `GET /api/v1/auth/antiforgery` | An antiforgery token for the current identity. Send it in the `X-XSRF-TOKEN` header of every request that is not `GET`, `HEAD`, `OPTIONS` or `TRACE` |
+| `POST /api/v1/auth/register` | `{ "email", "password" }`. Creates an account and signs in (`201`). `409` if the address is registered, `400` for an invalid value, `404` when registration is disabled. Rate limited |
+| `POST /api/v1/auth/sign-in` | `{ "email", "password" }`. `200`, or `401` with the same answer for a wrong password, an unknown account and a locked account. Rate limited |
+| `POST /api/v1/auth/sign-out` | `204`. Works without a session |
+| `GET /api/v1/me` | The signed-in user: `{ "id", "email" }`. `401` when there is no session |
+| `GET /api/v1/me/preferences` | `{ "theme", "accent", "isSaved" }`. The defaults, with `isSaved: false`, when nothing is saved |
+| `PUT /api/v1/me/preferences` | `{ "theme": "system" \| "light" \| "dark", "accent": "blue" \| "teal" \| "violet" \| "rose" }`. `400` for any other value |
 | `GET /openapi/v1.json` | OpenAPI document. Served in the Development environment only |
+
+Failures are Problem Details. Some carry a `code`: `antiforgery_token_invalid` (`400`), `invalid_credentials` (`401`), `email_already_registered` (`409`) and `rate_limited` (`429`, with `Retry-After`).
 
 ## Logging
 
@@ -88,7 +141,9 @@ When `GET /api/v1/health` cannot reach the database, the response is a generic `
 dotnet test --solution src/backend/Nexus.slnx
 ```
 
-Tests that use the database need the container running and the `nexus_test` database present. They fail with an explanatory message if `ConnectionStrings:NexusTest` is not set.
+Tests that use the database need the container running and the `nexus_test` database present. They fail with an explanatory message if `ConnectionStrings:NexusTest` is not set. Before the first test that uses the database, the test project applies the application's migrations to `nexus_test` (never `EnsureCreated`), then creates the one table that belongs to the test-only entity. The tests make their own users with unique addresses and clean nothing up, so they can run repeatedly and in parallel.
+
+The test host (`NexusApiFactory`) gives each test class its own application with a clock the test can move forward, a client with its own cookie jar (`TestClient`), a way to choose the client IP address, and test-only endpoints under `/api/v1` for the test-only owned entity. These exist only in the test project: nothing in the application's model, migrations or routes is there for the tests.
 
 ### Test database isolation
 
@@ -98,6 +153,7 @@ Tests never use the development database:
 - Any test connection string that does not name exactly the `nexus_test` database is refused before anything connects, so a mistyped or inherited value stops the run.
 - The test host removes the API's own `NexusDbContext` registration and replaces it with one bound to the test connection string. No configuration source, including an inherited `ConnectionStrings__Nexus` environment variable or the API's user secrets, decides which database a test uses.
 - Tests that change an environment variable run on their own, never in parallel with other tests.
+- A test that does not need the database never connects to it: the test database is migrated only when a test asks for its connection string.
 
 ### global.json
 

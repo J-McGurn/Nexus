@@ -4,6 +4,10 @@ import type { Appearance } from './appearance';
 interface AppearanceContextValue {
   appearance: Appearance;
   setAppearance: (appearance: Appearance) => void;
+  /** Where a change is kept: on this device only, or with the signed-in user's account. */
+  storage: 'device' | 'account';
+  /** True after a change could not be saved to the account. It still applies on this device. */
+  saveFailed: boolean;
 }
 
 export const AppearanceContext = createContext<AppearanceContextValue | null>(
