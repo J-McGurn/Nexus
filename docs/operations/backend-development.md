@@ -38,6 +38,50 @@ The API listens on `http://localhost:5012` (see `Properties/launchSettings.json`
 | `GET /api/v1/health` | Opens a connection to PostgreSQL. Returns `200` with the status of each check, or `503` as Problem Details if the database is unreachable. Checks time out after five seconds |
 | `GET /openapi/v1.json` | OpenAPI document. Served in the Development environment only |
 
+## Logging
+
+The API writes structured logs to the console, one JSON object per line, using the .NET console JSON formatter. No logging package is used. The configuration is the `Logging` section of `appsettings.json`.
+
+Each line contains:
+
+| Field | Content |
+|---|---|
+| `Timestamp` | UTC, in ISO 8601 format |
+| `LogLevel`, `Category` | Severity and the logger that wrote the line |
+| `Message` | The formatted message |
+| `State` | The named values of the message template, such as `HealthCheckName` and `HealthStatus` |
+| `Exception` | The exception, including its stack trace, when there is one |
+| `Scopes` | Context for the request: `TraceId`, `SpanId`, `RequestId`, `RequestPath` and, for health checks, `HealthCheckName` |
+
+### Matching an error response to its logs
+
+The `traceId` in a Problem Details response is a W3C trace context value in the form `00-<trace id>-<span id>-<flags>`. Every log line written while handling that request has the same `TraceId` in its scopes. Copy the 32-character trace id, which is the second part, and search the log output for it, for example in a file the output was redirected to:
+
+```powershell
+Select-String -Path api.log -Pattern '896414b9c75383a0fecc3e818be32956'
+```
+
+If the client sends a `traceparent` header, its trace id is used, so a caller can choose the id to search for.
+
+### Levels
+
+| Category | Level | Reason |
+|---|---|---|
+| Default | `Information` | Application and host messages |
+| `Microsoft.AspNetCore` | `Warning` | No line per request. Unhandled exceptions are still logged, as errors |
+| `Microsoft.EntityFrameworkCore.Database.Command` | `Warning` | A successful health check does not log its SQL. Failed commands are still logged, as errors |
+
+To see the SQL that Entity Framework runs while debugging, raise that category for one run:
+
+```powershell
+${env:Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command} = 'Information'
+dotnet run --project src/backend/Nexus.Api
+```
+
+### Database health check failures
+
+When `GET /api/v1/health` cannot reach the database, the response is a generic `503`, and the reason is in the logs only. Two entries are logged as errors, both with the request's `TraceId`: one from Entity Framework Core that names the database and server, and one from the health check service with the check name, how long it took, a description and the exception with its stack trace. If the health endpoint gives up on a check after its five-second limit, it also logs a warning saying so. The exception message can contain the server address and the database name, so treat log output as private and do not publish it.
+
 ## Test
 
 ```powershell
