@@ -3,7 +3,9 @@ using Nexus.Api.Authentication;
 using Nexus.Api.Health;
 using Nexus.Api.Me;
 using Nexus.Api.Preferences;
+using Nexus.Api.Projects;
 using Nexus.Api.RateLimiting;
+using Nexus.Api.Tasks;
 using Nexus.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -39,6 +41,8 @@ var api = app.MapApiV1();
 api.MapHealthEndpoints();
 api.MapAuthEndpoints(registrationEnabled);
 api.MapMeEndpoints().MapPreferencesEndpoints();
+api.MapProjectEndpoints();
+api.MapTaskEndpoints();
 
 app.Run();
 

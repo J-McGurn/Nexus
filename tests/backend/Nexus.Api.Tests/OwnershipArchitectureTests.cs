@@ -113,16 +113,21 @@ public class OwnershipArchitectureTests
             .ToList();
 
         Assert.NotEmpty(requests);
-        foreach (var request in requests)
-        {
-            var forbidden = request.GetProperties()
-                .Select(p => p.Name)
-                .Where(name => name.Contains("Owner", StringComparison.OrdinalIgnoreCase)
-                    || name.Contains("User", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith("Id", StringComparison.Ordinal))
-                .ToList();
-            Assert.True(forbidden.Count == 0, $"{request.Name} has {string.Join(", ", forbidden)}. Requests carry no identifier, owner or user property.");
-        }
+
+        // A request may name another record only through a property listed here. Each entry needs an application
+        // check, a composite foreign key and cross-user tests.
+        string[] references = ["CreateTaskRequest.ProjectId", "UpdateTaskRequest.ProjectId"];
+        var offenders = requests
+            .SelectMany(request => request.GetProperties().Select(property => (Type: request.Name, property.Name)))
+            .Where(p => p.Name.Contains("Owner", StringComparison.OrdinalIgnoreCase)
+                || p.Name.Contains("User", StringComparison.OrdinalIgnoreCase)
+                || p.Name.EndsWith("Id", StringComparison.Ordinal))
+            .Select(p => $"{p.Type}.{p.Name}")
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        // Exactly the allowed references: nothing else, and no stale entry in the list.
+        Assert.Equal(references.Order(StringComparer.Ordinal), offenders);
     }
 
     [Fact]

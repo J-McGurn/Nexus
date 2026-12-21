@@ -4,9 +4,13 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Nexus.Application.Identity;
 using Nexus.Application.Preferences;
+using Nexus.Application.Projects;
+using Nexus.Application.Tasks;
 using Nexus.Infrastructure.Identity;
 using Nexus.Infrastructure.Persistence;
 using Nexus.Infrastructure.Preferences;
+using Nexus.Infrastructure.Projects;
+using Nexus.Infrastructure.Tasks;
 
 namespace Nexus.Infrastructure;
 
@@ -32,6 +36,8 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IAccountRegistrar, AccountRegistrar>();
         services.AddScoped<IUserPreferencesService, UserPreferencesService>();
+        services.AddScoped<IProjectService, ProjectService>();
+        services.AddScoped<ITaskService, TaskService>();
 
         services.AddHealthChecks()
             .AddDbContextCheck<NexusDbContext>(DatabaseHealthCheckName, customTestQuery: CheckDatabaseAsync);
