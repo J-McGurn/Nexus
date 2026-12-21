@@ -4,6 +4,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 const axeSource = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
 
 export const storageKey = 'nexus.appearance';
+export const accountStorageKey = 'nexus.appearance.account';
 
 export type Theme = 'system' | 'light' | 'dark';
 export type Accent = 'blue' | 'teal' | 'violet' | 'rose';
@@ -33,11 +34,58 @@ export const accentColour: Record<'light' | 'dark', Record<Accent, string>> = {
 
 export type HealthMode = 'healthy' | 'unavailable' | 'pending';
 
+export const stubbedUser = {
+  id: '11111111-1111-4111-8111-111111111111',
+  email: 'ada@example.test',
+};
+
 /**
- * Stubs the health endpoint, so the tests need neither the backend nor the database. In `pending`
- * mode the request never completes, which holds the system status card in its loading state.
+ * Stubs the session endpoints with a signed-in user and an account that remembers its preferences, as the real
+ * ones do, so that the interface tests need neither the backend nor the database. The tests that prove the
+ * real API and database are in `e2e/integration`.
+ */
+export async function stubSession(
+  page: Page,
+  preferences: { theme: Theme; accent: Accent } | null = null,
+) {
+  let saved = preferences;
+  await page.route('**/api/v1/me', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(stubbedUser),
+    }),
+  );
+  await page.route('**/api/v1/auth/antiforgery', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ token: 'stub-token' }),
+    }),
+  );
+  await page.route('**/api/v1/me/preferences', async (route) => {
+    const request = route.request();
+    if (request.method() === 'PUT') {
+      saved = request.postDataJSON() as { theme: Theme; accent: Accent };
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(
+        saved
+          ? { ...saved, isSaved: true }
+          : { theme: 'system', accent: 'blue', isSaved: false },
+      ),
+    });
+  });
+}
+
+/**
+ * Stubs the health endpoint, and a signed-in session, so the tests need neither the backend nor the database.
+ * In `pending` mode the request never completes, which holds the system status card in its loading state.
  */
 export async function stubHealth(page: Page, mode: HealthMode = 'healthy') {
+  await stubSession(page);
   await page.route('**/api/v1/health', async (route) => {
     if (mode === 'pending') return;
     if (mode === 'unavailable') {

@@ -1,76 +1,59 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { expectNoAccessibilityViolations } from '../test/axe';
-import {
-  healthyReport,
-  jsonResponse,
-  unavailableProblem,
-} from '../test/responses';
+import { defaultAccount, stubApi } from '../test/fakeApi';
 import { App } from './App';
 
-function renderAt(path: string) {
-  return render(
+async function renderAt(path: string) {
+  const result = render(
     <MemoryRouter initialEntries={[path]}>
       <App />
     </MemoryRouter>,
   );
+  // The shell is shown once the session has been checked.
+  await screen.findByRole('main');
+  return result;
 }
 
 describe('accessibility audit', () => {
   beforeEach(() => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockImplementation(() => Promise.resolve(jsonResponse(healthyReport))),
-    );
+    stubApi({ signedInAs: defaultAccount });
   });
 
   it('finds no violations on the home page while the system status is loading', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise(() => {})));
-    renderAt('/');
+    stubApi({ signedInAs: defaultAccount, health: 'pending' });
+    await renderAt('/');
     expect(screen.getByRole('status')).toBeInTheDocument();
 
     await expectNoAccessibilityViolations();
   });
 
   it('finds no violations on the home page with the system status loaded', async () => {
-    renderAt('/');
+    await renderAt('/');
     await screen.findByText('The NEXUS API is healthy.');
 
     await expectNoAccessibilityViolations();
   });
 
   it('finds no violations on the home page when the system status fails', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(
-          jsonResponse(
-            unavailableProblem,
-            { status: 503 },
-            'application/problem+json',
-          ),
-        ),
-    );
-    renderAt('/');
+    stubApi({ signedInAs: defaultAccount, health: 'unavailable' });
+    await renderAt('/');
     await screen.findByRole('alert');
 
     await expectNoAccessibilityViolations();
   });
 
   it('finds no violations on the not-found page', async () => {
-    renderAt('/does-not-exist');
+    await renderAt('/does-not-exist');
 
     await expectNoAccessibilityViolations();
   });
 
   it('finds no violations with the narrow-screen menu open', async () => {
     const user = userEvent.setup();
-    renderAt('/');
+    await renderAt('/');
     await screen.findByText('The NEXUS API is healthy.');
 
     await user.click(screen.getByRole('button', { name: 'Menu' }));
@@ -84,7 +67,7 @@ describe('accessibility audit', () => {
 
   it('finds no violations with the appearance dialog open', async () => {
     const user = userEvent.setup();
-    renderAt('/');
+    await renderAt('/');
     await screen.findByText('The NEXUS API is healthy.');
 
     await user.click(screen.getByRole('button', { name: 'Appearance' }));

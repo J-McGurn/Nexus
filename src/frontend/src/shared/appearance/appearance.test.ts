@@ -1,9 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  accountStorageKey,
   applyAppearance,
+  clearAccountAppearance,
   defaultAppearance,
+  readAccountAppearance,
   readAppearance,
   storageKey,
+  writeAccountAppearance,
   writeAppearance,
 } from './appearance';
 
@@ -99,5 +103,66 @@ describe('applyAppearance', () => {
     applyAppearance(root, { theme: 'system', accent: 'blue' });
 
     expect(root).not.toHaveAttribute('data-theme');
+  });
+});
+
+describe('the cached appearance of a signed-in user', () => {
+  it('records whose it is, and is kept apart from the device appearance', () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+      removeItem: (key: string) => void store.delete(key),
+    };
+
+    writeAccountAppearance(storage, 'user-1', {
+      theme: 'dark',
+      accent: 'rose',
+    });
+
+    expect(readAccountAppearance(storage)).toEqual({
+      userId: 'user-1',
+      appearance: { theme: 'dark', accent: 'rose' },
+    });
+    expect(readAppearance(storage)).toEqual(defaultAppearance);
+    expect([...store.keys()]).toEqual([accountStorageKey]);
+
+    clearAccountAppearance(storage);
+    expect(readAccountAppearance(storage)).toBeNull();
+  });
+
+  it.each([
+    null,
+    'not json',
+    JSON.stringify({ theme: 'dark', accent: 'rose' }),
+    JSON.stringify({ userId: '', theme: 'dark', accent: 'rose' }),
+    JSON.stringify({ userId: 42, theme: 'dark', accent: 'rose' }),
+  ])(
+    'ignores a cache that does not say whose it is, or is malformed: %s',
+    (saved) => {
+      expect(readAccountAppearance({ getItem: () => saved })).toBeNull();
+    },
+  );
+
+  it('replaces unrecognised parts with defaults, and survives blocked storage', () => {
+    expect(
+      readAccountAppearance({
+        getItem: () =>
+          JSON.stringify({ userId: 'u', theme: 'sepia', accent: 'rose' }),
+      }),
+    ).toEqual({ userId: 'u', appearance: { theme: 'system', accent: 'rose' } });
+    const blocked = {
+      setItem: () => {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+      removeItem: () => {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    };
+    expect(() =>
+      writeAccountAppearance(blocked, 'u', defaultAppearance),
+    ).not.toThrow();
+    expect(() => clearAccountAppearance(blocked)).not.toThrow();
+    expect(() => clearAccountAppearance(null)).not.toThrow();
   });
 });

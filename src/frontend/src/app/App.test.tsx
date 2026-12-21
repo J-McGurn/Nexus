@@ -1,32 +1,30 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useNavigate } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { healthyReport, jsonResponse } from '../test/responses';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { defaultAccount, stubApi } from '../test/fakeApi';
 import { App } from './App';
 
 const greeting = /^Good (morning|afternoon|evening)$/;
 
-function renderAt(path: string) {
-  return render(
+async function renderAt(path: string) {
+  const result = render(
     <MemoryRouter initialEntries={[path]}>
       <App />
     </MemoryRouter>,
   );
+  // The shell is shown once the session has been checked.
+  await screen.findByRole('main');
+  return result;
 }
 
 describe('App', () => {
   beforeEach(() => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockImplementation(() => Promise.resolve(jsonResponse(healthyReport))),
-    );
+    stubApi({ signedInAs: defaultAccount });
   });
 
   it('renders the home page with its landmarks, greeting and the system status', async () => {
-    renderAt('/');
+    await renderAt('/');
 
     expect(screen.getByRole('banner')).toBeInTheDocument();
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main');
@@ -44,7 +42,7 @@ describe('App', () => {
 
   it('renders a not-found page for an unknown route and links back home', async () => {
     const user = userEvent.setup();
-    renderAt('/does-not-exist');
+    await renderAt('/does-not-exist');
 
     expect(
       screen.getByRole('heading', { level: 1, name: 'Page not found' }),
@@ -63,7 +61,7 @@ describe('App', () => {
 
   it('moves focus to the main content after a client-side navigation, and not on the first render', async () => {
     const user = userEvent.setup();
-    renderAt('/does-not-exist');
+    await renderAt('/does-not-exist');
     expect(screen.getByRole('main')).not.toHaveFocus();
 
     await user.click(screen.getByRole('link', { name: 'Go to the home page' }));
@@ -88,6 +86,7 @@ describe('App', () => {
         <App />
       </MemoryRouter>,
     );
+    await screen.findByRole('main');
     expect(screen.getByRole('main')).not.toHaveFocus();
 
     await user.click(
@@ -102,7 +101,7 @@ describe('App', () => {
 
   it('puts a skip link to the main content first in the tab order', async () => {
     const user = userEvent.setup();
-    renderAt('/');
+    await renderAt('/');
 
     await user.tab();
 

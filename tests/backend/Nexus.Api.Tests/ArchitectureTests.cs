@@ -48,11 +48,29 @@ public class ArchitectureTests
         foreach (var project in new[] { "Nexus.Domain", "Nexus.Application", "Nexus.Api" })
         {
             Assert.DoesNotContain(
-                PackageReferences(project),
+                PackageReferences(project).Where(package => package != DesignTimeToolPackage),
                 package => package.Contains("EntityFrameworkCore", StringComparison.Ordinal)
                     || package.Contains("Npgsql", StringComparison.Ordinal));
         }
     }
+
+    /// <summary>
+    /// The one exception: the dotnet-ef tool needs an executable startup project to carry its design-time package.
+    /// It must be private to the project, so it does not flow to anything that references the API or ship with it.
+    /// </summary>
+    [Fact]
+    public void The_only_persistence_package_in_the_API_is_the_design_time_tool_package_and_it_is_private()
+    {
+        var references = Load("Nexus.Api").Descendants("PackageReference")
+            .Where(reference => reference.Attribute("Include")!.Value.Contains("EntityFrameworkCore", StringComparison.Ordinal))
+            .ToList();
+
+        var reference = Assert.Single(references);
+        Assert.Equal(DesignTimeToolPackage, reference.Attribute("Include")!.Value);
+        Assert.Equal("all", reference.Attribute("PrivateAssets")?.Value);
+    }
+
+    private const string DesignTimeToolPackage = "Microsoft.EntityFrameworkCore.Design";
 
     private static XDocument Load(string project) =>
         XDocument.Load(Path.Combine(BackendRoot, project, $"{project}.csproj"));

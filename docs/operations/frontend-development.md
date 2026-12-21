@@ -47,9 +47,10 @@ The proxy also applies to `npm run preview`, which serves the production build f
 | `npm run format` | Format with Prettier |
 | `npm run format:check` | Check formatting without changing files |
 | `npm test` | Run the Vitest tests once |
-| `npm run e2e` | Build the application, serve it, and run the Playwright tests in Chrome |
+| `npm run e2e` | Build the application, serve it, and run the Playwright tests in Chrome, with the API stubbed |
+| `npm run e2e:integration` | Run the Playwright journeys against the real API and an isolated database (see End-to-end tests) |
 
-Before opening a pull request, run `typecheck`, `lint`, `format:check`, `test` and `build`. Run `e2e` too when changing the shell, the design system, focus behaviour, or colours.
+Before opening a pull request, run `typecheck`, `lint`, `format:check`, `test` and `build`. Run `e2e` too when changing the shell, the design system, focus behaviour, or colours, and `e2e:integration` when changing authentication, the API client or the preferences.
 
 ## Structure
 
@@ -58,17 +59,17 @@ src/
 ├── main.tsx              entry point: StrictMode and BrowserRouter
 ├── app/                  route table, application shell, primary navigation and appearance dialog
 ├── pages/                one component per route
-├── features/             one folder per feature: dashboard, system-status
-├── shared/api/           typed HTTP client used by every feature
-├── shared/appearance/    theme and accent colour: provider, hook and browser storage
+├── features/             one folder per feature: auth, dashboard, preferences, system-status
+├── shared/api/           typed HTTP client and antiforgery token used by every feature
+├── shared/appearance/    theme and accent colour: provider, hook, browser storage and save queue
 ├── shared/ui/            design system components (see Design system below)
 ├── styles/               design tokens and global styles
 └── test/                 test setup, the axe-core audit helper and shared test helpers
 ```
 
-End-to-end tests are outside `src/`, in `e2e/`, with the Playwright configuration in `playwright.config.ts`.
+End-to-end tests are outside `src/`, in `e2e/`, with the Playwright configurations in `playwright.config.ts` and `playwright.integration.config.ts`.
 
-Routes are `/` (home) and `*` (not found). The shell provides a skip link, a header with the brand, a menu button and the Appearance button, a primary navigation (`nav` named "Primary") and a `main` landmark.
+Routes are `/sign-in` and `/register` (open to everyone), and `/` (home) and `*` (not found), which need a signed-in user. An anonymous visitor to a protected route is sent to `/sign-in`, with the page they asked for in `returnTo`, and is brought back to it after signing in. The shell provides a skip link, a header with the brand, a menu button, the Appearance button and the Account button, a primary navigation (`nav` named "Primary") and a `main` landmark.
 
 ## Application shell
 
@@ -80,15 +81,36 @@ Navigation items are listed in `app/navigation.ts`. An item with a `to` route is
 
 ## Home page
 
-The home page (`features/dashboard`) shows a greeting for the local time of day (morning from 05:00, afternoon from 12:00, evening from 18:00) and today's date. There is no user name, because accounts are not implemented. Below it is a fixed grid of cards: the system status card, and a placeholder card for each module that is not yet available. The grid is a plain list in code. The widget registry, per-user layout and rearranging are **Not yet implemented**.
+The home page (`features/dashboard`) shows a greeting for the local time of day (morning from 05:00, afternoon from 12:00, evening from 18:00) and today's date. Below it is a fixed grid of cards: the system status card, and a placeholder card for each module that is not yet available. The grid is a plain list in code. The widget registry, per-user layout and rearranging are **Not yet implemented**.
+
+## Accounts
+
+The `auth` feature (`src/features/auth`) holds the authentication state. `AuthProvider` asks `GET /api/v1/me` who is signed in, and `useAuth()` returns the state (`loading`, `error`, `anonymous` with a reason, or `authenticated` with the user) and the actions `signIn`, `register`, `signOut` and `retry`. The session is an HTTP-only cookie that script cannot read, so the frontend stores no token, identifier or session value, and the browser does the rest. `RequireAuth` guards the routes inside it. `SignInPage` and `RegisterPage` share `AuthForm`, `AccountMenu` is in the shell's header, and `returnTo.ts` checks the page to return to (a path within the application only).
+
+When any request that needs a session is answered `401`, the API client tells `AuthProvider`, which becomes anonymous with the reason "expired", and the protected routes send the user to sign in with a notice. A `401` that is the result of the request itself (a wrong password) is not treated that way.
+
+Password fields never have a `maxlength` attribute, and the length rules (12 to 128 characters) are in `passwordPolicy.ts`. The forms send the password exactly as typed.
+
+### Appearance and accounts
+
+`AppearanceProvider` (in `shared/appearance`) keeps the theme and accent, and `AccountAppearanceProvider` (in `features/preferences`) tells it who is signed in, so that the shared code does not depend on the auth feature.
+
+| Who | Where the choice is kept |
+|---|---|
+| An anonymous visitor | The browser, under `nexus.appearance`. The device appearance |
+| A signed-in user | The account, through `GET` and `PUT /api/v1/me/preferences`. The account is the authority |
+
+After sign-in the account's preferences are loaded once and applied. If the account has none, the device appearance is adopted and saved to it. A change is applied at once and saved to the account, and a quick series of changes is coalesced so that the newest wins. A change made while the preferences are loading wins, for the parts that changed. The user's choice is cached in `nexus.appearance.account`, tagged with the account's identifier, so that the next page load paints without a flash. Signing out, or an ended session, removes that cache and returns to the device appearance, so the next person never starts from the previous user's choice. If the account cannot be reached, the appearance still works on this device, and the Appearance dialog says that the change was not saved to the account. The device appearance is never overwritten by an account's.
 
 ## API calls
 
 Features call the backend through `shared/api/http.ts`:
 
-- `getJson(path, parse, signal)` accepts only relative paths that start with `/api/`.
+- `getJson(path, parse, signal)` and `requestJson(method, path, { parse, body, signal })` accept only relative paths that start with `/api/`. `requestJson` supports `GET`, `POST`, `PUT` and `DELETE`, and sends the body as JSON.
 - `parse` receives the untrusted response body and must throw if its shape is wrong. This keeps API types checked at runtime.
-- Failures are reported as `ApiError`. A Problem Details response contributes its `detail`, or its `title`. `status` is `null` when the API could not be reached.
+- Failures are reported as `ApiError`. A Problem Details response contributes its `detail`, or its `title`, its `code` and its field errors. `status` is `null` when the API could not be reached.
+- Unsafe methods carry an antiforgery token (`shared/api/antiforgery.ts`). The token is fetched when first needed, kept in memory only, forgotten after signing in and out, and, if the server rejects it, replaced and the request repeated once.
+- `setUnauthorizedHandler` registers the one function that is told when a request that needs a session gets `401`. A request whose `401` is its own result passes `handleUnauthorized: false`.
 
 Every data-backed view handles loading, success and error states. The system-status feature, which calls `GET /api/v1/health`, shows the pattern.
 
@@ -104,7 +126,7 @@ The accent colour is one group of tokens: `--color-accent`, `--color-accent-hove
 
 `src/styles/tokens.contrast.test.ts` reads `tokens.css` and checks WCAG AA contrast for the text, border, focus and accent pairs in both schemes and for every accent: 4.5:1 for text, 3:1 for borders, focus rings and accent fills. It fails if a token change drops a pair below the limit. Keep colour values as six-digit hex inside `light-dark()` so that the test can read them.
 
-`AppearanceProvider` (wrapped around the routes in `App`) holds the theme (`system`, `light` or `dark`) and the accent, applies them to the root element before the browser paints, and saves them in the browser's local storage under `nexus.appearance`. The saved value is validated when read, and a missing, malformed or blocked storage falls back to the default. `useAppearance()` returns the current value and a setter. Users change it in the Appearance dialog, opened from the header. The choice is stored on that device only. It is not saved with an account, because accounts are not implemented.
+`AppearanceProvider` (wrapped around the routes in `App`) holds the theme (`system`, `light` or `dark`) and the accent, and applies them to the root element before the browser paints. Where a choice is kept is described under Appearance and accounts above. Saved values are validated when read, and a missing, malformed or blocked storage falls back to the default. `useAppearance()` returns the current value, a setter, where the choice is kept (`device` or `account`) and whether the last save to the account failed. Users change it in the Appearance dialog, opened from the header.
 
 ### Design system
 
@@ -140,20 +162,41 @@ Motion is limited to short colour transitions and the loading spinner, and both 
 
 ## Tests
 
-Vitest with jsdom and Testing Library. Test files sit beside the code they test (`*.test.ts` and `*.test.tsx`), and shared helpers are in `src/test/`. Tests stub `fetch`, so they need neither the backend nor the database.
+Vitest with jsdom and Testing Library. Test files sit beside the code they test (`*.test.ts` and `*.test.tsx`), and shared helpers are in `src/test/`. Tests replace `fetch` with `src/test/fakeApi.ts`, a fake API that keeps state like the real one (accounts, the session, preferences and antiforgery tokens bound to an identity) and records every request, so they need neither the backend nor the database. `src/test/renderApp.tsx` renders the whole application at a path.
 
 jsdom does not implement the modal methods of the `dialog` element, so `test/setup.ts` adds a minimal stand-in that tracks the open state and the `close` event. Focus handling and the inert page are browser behaviour that jsdom cannot show, so the end-to-end tests cover them.
 
 ### End-to-end tests
 
-Playwright tests in `e2e/` run in the installed Google Chrome, so no browser download is needed. Google Chrome must be installed. `npm run e2e` builds the application, serves the production build with `vite preview` on port 4179, and runs every test. The tests stub `GET /api/v1/health` at the network level (`e2e/support.ts`), so the backend and the database are not needed. Failed tests keep a trace in `test-results/`, which is git-ignored. Open one with `npx playwright show-trace`.
+Playwright tests in `e2e/` run in the installed Google Chrome, so no browser download is needed. Google Chrome must be installed. `npm run e2e` builds the application, serves the production build with `vite preview` on port 4179, and runs every test outside `e2e/integration/`. The tests stub the API at the network level (`e2e/support.ts`: the health endpoint, and a signed-in session whose preferences are remembered), so the backend and the database are not needed. Failed tests keep a trace in `test-results/`, which is git-ignored. Open one with `npx playwright show-trace`.
 
 | File | What it covers |
 |---|---|
 | `appearance.spec.ts` | The Appearance dialog: opening, naming, initial focus, focus kept inside while tabbing in both directions, the page behind being inert, closing with Escape, the Close and Done buttons and the backdrop, and focus returning to the opening button. Theme and accent switching, including every accent in both themes, and the system setting. Persistence after reload, a saved choice applied before the first paint, and damaged or unrecognised saved values. |
 | `keyboard.spec.ts` | Tab and Shift+Tab order on a wide screen, unavailable modules skipped, the skip link (shown on focus, moves focus to the main content), visible focus rings, `aria-current`, and focus moving to the main content after navigation, including browser back. |
 | `mobile-navigation.spec.ts` | The narrow-screen menu: hidden by default, opening, toggling, Escape, backdrop, following links, browser back, tab order, closing when focus would enter the content, widening the screen, no sideways scrolling, and the dialog fitting the screen. |
+| `anonymous.spec.ts` | An anonymous visitor: the redirect to sign in with the page to return to, the Appearance control saving to the device and making no account request, the sign-in tab order and Enter, and an axe-core audit of the sign-in and registration pages, with and without errors, for every theme and accent. |
 | `accessibility.spec.ts` | An axe-core audit, with colour contrast, of the home page loading, loaded and failed, the not-found page, the open dialog, and the open mobile menu, in the light and dark themes. The home page and dialog are also audited for each accent in both themes. |
+
+### End-to-end tests against the real API
+
+`npm run e2e:integration` runs the tests in `e2e/integration/` with `playwright.integration.config.ts`. Nothing is stubbed: Playwright starts the real API (`dotnet run`, port 5013, Development environment, registration on and the rate limits raised) and the production build of the frontend (port 4180, proxying `/api` to it), against a real PostgreSQL database. It needs the .NET 10 SDK, and Google Chrome.
+
+The database is the one thing you provide, through `NEXUS_E2E_CONNECTION`. It must be an isolated database called `nexus_e2e`. The configuration refuses any other name, so the development database cannot be used by mistake. Create it in a PostgreSQL that is not holding data you care about, for example a second container, with its own volume and port:
+
+```powershell
+$env:NEXUS_E2E_CONNECTION = 'Host=localhost;Port=<port>;Database=nexus_e2e;Username=<user>;Password=<password>'
+npm run e2e:integration
+```
+
+Before the tests start, the migrations are applied to that database with the EF Core tool (`e2e/integration/globalSetup.ts`). Each test registers users with addresses that no earlier run used, so nothing needs cleaning up between runs.
+
+| File | What it covers |
+|---|---|
+| `journeys.spec.ts` | A new account registers and its appearance survives a reload and cleared browser storage. An existing account signs out and back in, gets its preferences back, shows the right account menu, and gets the same preferences on another device. Two users share one browser and never see each other's preferences, and each gets their own back. An anonymous visitor's choice is adopted by the new account. Registration and sign-in error messages. |
+| `security.spec.ts` | Anonymous requests are refused. Unsafe requests without a valid antiforgery token fail, and a token is not valid after signing in or in another session. The cookies are `HttpOnly`, `SameSite=Strict` and persistent, and script cannot read them. The session survives a reload and a new tab. A request that another site starts (a link from `127.0.0.1` to `localhost`) carries no cookie. Signing out ends the session. An ended session sends the user to sign in and back to the page afterwards. An altered cookie is rejected. A server that cannot be reached leaves the page usable. Another user's preferences cannot be named or changed. |
+
+The server's own session limits (14 days sliding, 30 days absolute, and the security stamp) cannot be shown by moving a real clock, so the backend tests prove them with a clock that the test moves. An ended session is shown in the browser by removing its cookie.
 
 A native modal dialog does not wrap focus. After its last control, focus passes to the browser's own interface and then returns to the first control, and it never reaches the page behind. The tests assert exactly that.
 

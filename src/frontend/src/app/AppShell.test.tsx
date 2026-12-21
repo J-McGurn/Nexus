@@ -1,30 +1,28 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useNavigate } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { healthyReport, jsonResponse } from '../test/responses';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { defaultAccount, stubApi } from '../test/fakeApi';
 import { App } from './App';
 
-function renderAt(path: string) {
-  return render(
+async function renderAt(path: string) {
+  const result = render(
     <MemoryRouter initialEntries={[path]}>
       <App />
     </MemoryRouter>,
   );
+  // The shell is shown once the session has been checked.
+  await screen.findByRole('main');
+  return result;
 }
 
 describe('AppShell navigation', () => {
   beforeEach(() => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockImplementation(() => Promise.resolve(jsonResponse(healthyReport))),
-    );
+    stubApi({ signedInAs: defaultAccount });
   });
 
   it('lists every module, and only Home is a link', async () => {
-    renderAt('/');
+    await renderAt('/');
     const nav = screen.getByRole('navigation', { name: 'Primary' });
 
     expect(
@@ -47,7 +45,7 @@ describe('AppShell navigation', () => {
   });
 
   it('marks Home as the current page, and nothing on other pages', async () => {
-    const { unmount } = renderAt('/');
+    const { unmount } = await renderAt('/');
     expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -55,7 +53,7 @@ describe('AppShell navigation', () => {
     await screen.findByText('The NEXUS API is healthy.');
     unmount();
 
-    renderAt('/does-not-exist');
+    await renderAt('/does-not-exist');
     expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute(
       'aria-current',
     );
@@ -63,7 +61,7 @@ describe('AppShell navigation', () => {
 
   it('keeps unavailable modules out of the tab order', async () => {
     const user = userEvent.setup();
-    renderAt('/');
+    await renderAt('/');
     await screen.findByText('The NEXUS API is healthy.');
     const nav = screen.getByRole('navigation', { name: 'Primary' });
 
@@ -80,7 +78,7 @@ describe('AppShell navigation', () => {
 
   it('opens and closes the menu from the keyboard, returning focus to the menu button', async () => {
     const user = userEvent.setup();
-    renderAt('/');
+    await renderAt('/');
     await screen.findByText('The NEXUS API is healthy.');
     const menuButton = screen.getByRole('button', { name: 'Menu' });
     expect(menuButton).toHaveAttribute('aria-controls', 'primary-navigation');
@@ -96,6 +94,8 @@ describe('AppShell navigation', () => {
     await user.tab();
     expect(screen.getByRole('button', { name: 'Appearance' })).toHaveFocus();
     await user.tab();
+    expect(screen.getByRole('button', { name: 'Account' })).toHaveFocus();
+    await user.tab();
     expect(screen.getByRole('link', { name: 'Home' })).toHaveFocus();
     await user.keyboard('{Escape}');
 
@@ -108,7 +108,7 @@ describe('AppShell navigation', () => {
 
   it('closes the menu when the backdrop is clicked or a link is followed', async () => {
     const user = userEvent.setup();
-    renderAt('/');
+    await renderAt('/');
     await screen.findByText('The NEXUS API is healthy.');
     const menuButton = screen.getByRole('button', { name: 'Menu' });
 
@@ -123,7 +123,7 @@ describe('AppShell navigation', () => {
 
   it('closes the menu when the brand link is followed', async () => {
     const user = userEvent.setup();
-    renderAt('/');
+    await renderAt('/');
     await screen.findByText('The NEXUS API is healthy.');
     const menuButton = screen.getByRole('button', { name: 'Menu' });
 
@@ -154,7 +154,7 @@ describe('AppShell navigation', () => {
         <App />
       </MemoryRouter>,
     );
-    const menuButton = screen.getByRole('button', { name: 'Menu' });
+    const menuButton = await screen.findByRole('button', { name: 'Menu' });
 
     await user.click(menuButton);
     expect(menuButton).toHaveAttribute('aria-expanded', 'true');
@@ -177,11 +177,8 @@ describe('AppShell navigation', () => {
 
   it('closes the menu rather than moving focus into the content behind it', async () => {
     const user = userEvent.setup();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
-    );
-    renderAt('/');
+    stubApi({ signedInAs: defaultAccount, health: 'network-error' });
+    await renderAt('/');
     await screen.findByRole('alert');
     const menuButton = screen.getByRole('button', { name: 'Menu' });
 

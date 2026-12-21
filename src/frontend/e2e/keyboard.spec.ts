@@ -2,20 +2,21 @@ import { expect, test } from '@playwright/test';
 import { focusedName, stubHealth, tabThrough } from './support';
 
 test.describe('Keyboard navigation on a wide screen', () => {
-  test('tabs through the skip link, brand, Appearance and Home, and skips unavailable modules', async ({
+  test('tabs through the skip link, brand, Appearance, Account and Home, and skips unavailable modules', async ({
     page,
   }) => {
     await stubHealth(page, 'unavailable');
     await page.goto('/');
     await expect(page.getByRole('alert')).toBeVisible();
 
-    const order = await tabThrough(page, 5);
+    const order = await tabThrough(page, 6);
 
     // The Menu button is hidden on wide screens, and Tasks, Notes, Projects and Calendar are not links.
     expect(order).toEqual([
       'Skip to main content',
       'NEXUS',
       'Appearance',
+      'Account',
       'Home',
       'Try again',
     ]);
@@ -25,10 +26,11 @@ test.describe('Keyboard navigation on a wide screen', () => {
     await stubHealth(page, 'unavailable');
     await page.goto('/');
     await expect(page.getByRole('alert')).toBeVisible();
-    await tabThrough(page, 5);
+    await tabThrough(page, 6);
 
-    expect(await tabThrough(page, 4, 'Shift+Tab')).toEqual([
+    expect(await tabThrough(page, 5, 'Shift+Tab')).toEqual([
       'Home',
+      'Account',
       'Appearance',
       'NEXUS',
       'Skip to main content',
@@ -42,12 +44,13 @@ test.describe('Keyboard navigation on a wide screen', () => {
     await page.goto('/');
     await expect(page.getByText('The NEXUS API is healthy.')).toBeVisible();
 
-    const order = await tabThrough(page, 4);
+    const order = await tabThrough(page, 5);
 
     expect(order).toEqual([
       'Skip to main content',
       'NEXUS',
       'Appearance',
+      'Account',
       'Home',
     ]);
   });

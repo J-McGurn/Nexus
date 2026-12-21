@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
+import { AccountMenu } from '../features/auth/AccountMenu';
 import { Button } from '../shared/ui/Button';
 import { Icon } from '../shared/ui/Icon';
 import { AppearanceDialog } from './AppearanceDialog';
@@ -78,6 +79,7 @@ export function AppShell() {
             NEXUS
           </Link>
           <AppearanceDialog />
+          <AccountMenu />
         </header>
         <PrimaryNav open={menuOpen} />
         {menuOpen && (
