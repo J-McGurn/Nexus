@@ -58,3 +58,7 @@ id_rsa*
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Playwright output
+playwright-report/
+test-results/

@@ -65,7 +65,7 @@ a.nav-item:hover {
 }
 
 a.nav-item.active {
-  background: var(--color-nav-current);
+  background: var(--color-accent-subtle);
   font-weight: 600;
 }
 
@@ -128,4 +128,8 @@ a.nav-item.active {
     border: 0;
     background: var(--color-scrim);
   }
+}
+
+.appearance-button {
+  margin-left: auto;
 }

@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { Button } from '../shared/ui/Button';
 import { Icon } from '../shared/ui/Icon';
+import { AppearanceDialog } from './AppearanceDialog';
 import { PrimaryNav } from './PrimaryNav';
 import './AppShell.css';
 
 export function AppShell() {
   // Only affects narrow screens, where the navigation is a menu. On wide screens it is always shown.
   // The menu remembers the history entry it was opened on, so any navigation closes it.
-  const { key: locationKey } = useLocation();
+  const { key: locationKey, pathname } = useLocation();
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   if (openedAt !== null && openedAt !== locationKey) {
     // Reset rather than just compare, so going back to the entry it was opened on does not reopen it.
@@ -17,6 +18,17 @@ export function AppShell() {
   const menuOpen = openedAt === locationKey;
   const menuButton = useRef<HTMLButtonElement>(null);
   const main = useRef<HTMLElement>(null);
+
+  // After a client-side navigation, move focus to the main content. The link that was followed
+  // may be gone, and a screen reader user must be told that the page changed. Focus does not
+  // move on the first render. The previous path is compared rather than a "first render" flag,
+  // because StrictMode runs effects twice on mount.
+  const renderedPathname = useRef(pathname);
+  useEffect(() => {
+    if (renderedPathname.current === pathname) return;
+    renderedPathname.current = pathname;
+    main.current?.focus();
+  }, [pathname]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -65,6 +77,7 @@ export function AppShell() {
           <Link className="app-brand" to="/">
             NEXUS
           </Link>
+          <AppearanceDialog />
         </header>
         <PrimaryNav open={menuOpen} />
         {menuOpen && (

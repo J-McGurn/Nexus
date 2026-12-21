@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useNavigate } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { healthyReport, jsonResponse } from '../test/responses';
 import { App } from './App';
@@ -58,6 +58,45 @@ describe('App', () => {
     );
     expect(
       await screen.findByText('The NEXUS API is healthy.'),
+    ).toBeInTheDocument();
+  });
+
+  it('moves focus to the main content after a client-side navigation, and not on the first render', async () => {
+    const user = userEvent.setup();
+    renderAt('/does-not-exist');
+    expect(screen.getByRole('main')).not.toHaveFocus();
+
+    await user.click(screen.getByRole('link', { name: 'Go to the home page' }));
+
+    expect(screen.getByRole('main')).toHaveFocus();
+    await screen.findByText('The NEXUS API is healthy.');
+  });
+
+  it('moves focus to the main content when navigating from the home page to the not-found page', async () => {
+    const user = userEvent.setup();
+    function GoToUnknownPage() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate('/does-not-exist')}>
+          Go to an unknown page
+        </button>
+      );
+    }
+    render(
+      <MemoryRouter>
+        <GoToUnknownPage />
+        <App />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('main')).not.toHaveFocus();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Go to an unknown page' }),
+    );
+
+    expect(screen.getByRole('main')).toHaveFocus();
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Page not found' }),
     ).toBeInTheDocument();
   });
 

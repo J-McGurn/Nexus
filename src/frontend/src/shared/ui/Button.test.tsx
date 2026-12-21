@@ -40,3 +40,23 @@ describe('Button', () => {
     expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 });
+
+describe('Button when disabled', () => {
+  it('cannot be clicked or focused', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    render(
+      <Button disabled onClick={onClick}>
+        Save
+      </Button>,
+    );
+
+    const button = screen.getByRole('button', { name: 'Save' });
+    await user.click(button);
+    await user.tab();
+
+    expect(button).toBeDisabled();
+    expect(button).not.toHaveFocus();
+    expect(onClick).not.toHaveBeenCalled();
+  });
+});

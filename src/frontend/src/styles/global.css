@@ -30,6 +30,12 @@ h2 {
   line-height: 1.3;
 }
 
+h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-heading-3);
+  line-height: var(--line-height-heading);
+}
+
 a {
   color: var(--color-accent);
 }

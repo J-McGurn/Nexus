@@ -1,5 +1,6 @@
 import { Button } from '../../shared/ui/Button';
 import { Card } from '../../shared/ui/Card';
+import { LoadingState } from '../../shared/ui/LoadingState';
 import { useSystemStatus } from './useSystemStatus';
 
 export function SystemStatus() {
@@ -9,7 +10,7 @@ export function SystemStatus() {
     <Card title="System status" icon="status" busy={state.kind === 'loading'}>
       <div aria-live="polite">
         {state.kind === 'loading' && (
-          <p className="muted">Checking the NEXUS API…</p>
+          <LoadingState label="Checking the NEXUS API…" />
         )}
         {state.kind === 'success' && (
           <>
