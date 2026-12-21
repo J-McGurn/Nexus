@@ -62,10 +62,9 @@ NEXUS/
 │   └── db/                database backup and restore scripts
 ├── src/
 │   ├── backend/           .NET solution (Nexus.slnx) and the four backend projects
-│   └── frontend/          React + TypeScript + Vite application, with its tests beside the source
+│   └── frontend/          React + TypeScript + Vite application, with its unit tests beside the source and its end-to-end tests in e2e/
 └── tests/
-    ├── backend/           backend test project (Nexus.Api.Tests)
-    └── e2e/               end-to-end tests (Not yet implemented)
+    └── backend/           backend test project (Nexus.Api.Tests)
 ```
 
 ## 5. Module boundaries
@@ -129,7 +128,9 @@ Implemented so far:
 - The service layer is `shared/api/http.ts`. It accepts only relative `/api/` paths, checks each response body with a parse function, and reports failures, including Problem Details responses, as `ApiError`.
 - The `system-status` feature calls `GET /api/v1/health` and shows loading, success and error states.
 - The `dashboard` feature provides the home page: a greeting for the time of day, today's date, and a fixed grid of cards holding the system status card and a placeholder card for each unimplemented module. See section 10 for what is not yet implemented.
-- Styling is plain CSS with semantic design tokens (`src/styles/tokens.css`). The light and dark values follow the operating system setting, and the colour pairs meet WCAG AA contrast. There is no theme switcher. The design system is a small set of shared components in `src/shared/ui/` (`Button`, `Card`, `Icon`), with plain CSS beside each.
+- Styling is plain CSS with semantic design tokens (`src/styles/tokens.css`). Each colour is declared once for the light and dark schemes, which follow the operating system setting unless the user chooses one. The accent colour is a group of tokens with four presets. The colour pairs meet WCAG AA contrast in both schemes for every accent, and a test enforces it. The theme and accent are chosen in the Appearance dialog and saved in the browser on that device. They are not saved with an account, because accounts are not implemented.
+- The design system is a set of shared components in `src/shared/ui/` with plain CSS beside each: `Button`, `Card`, `Icon`, the form controls `TextField`, `TextArea`, `SelectField`, `Checkbox` and `RadioGroup`, `Dialog` (the native `dialog` element), `EmptyState` and `LoadingState`.
+- After a client-side navigation, focus moves to the `main` landmark. Automated accessibility checks (axe-core) run in the component tests.
 - The browser tab title is set per page.
 
 See [Frontend development](../operations/frontend-development.md).
@@ -178,7 +179,7 @@ Setup steps are in the [README](../../README.md). Backend and frontend setup, ru
 - Backend tests run against a separate local PostgreSQL test database. Testcontainers is not used. The test project is `tests/backend/Nexus.Api.Tests` (xUnit v3, run through Microsoft.Testing.Platform). It currently covers project dependency direction, startup configuration, the health endpoint, API conventions (including Problem Details for unhandled exceptions), logging (configuration, health check failure reasons, log filtering and trace ID correlation) and test database isolation. The test connection string is `ConnectionStrings:NexusTest`, and tests refuse to run against any database other than `nexus_test`. See [Backend development](../operations/backend-development.md).
 - Frontend tests use Vitest and Testing Library, run with jsdom, and sit beside the source as `*.test.ts(x)`. They stub `fetch` and need neither the backend nor the database. They currently cover the HTTP client, the system-status feature, the dashboard home page, routing, the application shell and its navigation, and the shared UI components. See [Frontend development](../operations/frontend-development.md).
 - Coverage areas: domain and application rules; API validation and authentication; cross-user data isolation; task and project relationships; dashboard layout validation; calendar date and time handling; frontend components and feature behaviour.
-- End-to-end tests (Playwright) cover critical journeys. **Not yet implemented.**
+- End-to-end tests use Playwright, sit in `src/frontend/e2e/`, and run in Google Chrome against the production build of the frontend, with the health endpoint stubbed at the network level. They cover the application shell and the design system: the Appearance dialog and its focus handling, theme and accent switching, persistence after reload, keyboard navigation, the narrow-screen menu, and axe-core accessibility audits including colour contrast. End-to-end tests for backend-backed journeys are **Not yet implemented**, because no such journey exists yet. See [Frontend development](../operations/frontend-development.md).
 
 ## 15. Operations
 

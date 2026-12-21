@@ -1,0 +1,157 @@
+import { createRequire } from 'node:module';
+import { expect, type Locator, type Page } from '@playwright/test';
+
+const axeSource = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
+
+export const storageKey = 'nexus.appearance';
+
+export type Theme = 'system' | 'light' | 'dark';
+export type Accent = 'blue' | 'teal' | 'violet' | 'rose';
+
+export const accents: readonly Accent[] = ['blue', 'teal', 'violet', 'rose'];
+
+/** What the page's colours resolve to, in the form the browser reports them. Taken from tokens.css. */
+export const background = {
+  light: 'rgb(244, 246, 248)',
+  dark: 'rgb(14, 17, 22)',
+};
+
+export const accentColour: Record<'light' | 'dark', Record<Accent, string>> = {
+  light: {
+    blue: 'rgb(29, 78, 216)',
+    teal: 'rgb(15, 118, 110)',
+    violet: 'rgb(109, 40, 217)',
+    rose: 'rgb(190, 18, 60)',
+  },
+  dark: {
+    blue: 'rgb(143, 176, 255)',
+    teal: 'rgb(45, 212, 191)',
+    violet: 'rgb(196, 181, 253)',
+    rose: 'rgb(253, 164, 175)',
+  },
+};
+
+export type HealthMode = 'healthy' | 'unavailable' | 'pending';
+
+/**
+ * Stubs the health endpoint, so the tests need neither the backend nor the database. In `pending`
+ * mode the request never completes, which holds the system status card in its loading state.
+ */
+export async function stubHealth(page: Page, mode: HealthMode = 'healthy') {
+  await page.route('**/api/v1/health', async (route) => {
+    if (mode === 'pending') return;
+    if (mode === 'unavailable') {
+      await route.fulfill({
+        status: 503,
+        contentType: 'application/problem+json',
+        body: JSON.stringify({
+          title: 'Service unavailable',
+          status: 503,
+          detail:
+            'A required dependency, such as the database, is not reachable.',
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'Healthy',
+        checks: { database: 'Healthy' },
+      }),
+    });
+  });
+}
+
+/** Saves an appearance before the page loads, as if the user had chosen it on an earlier visit. */
+export async function saveAppearance(
+  page: Page,
+  appearance: { theme: Theme; accent: Accent },
+) {
+  await page.addInitScript(
+    ([key, value]) =>
+      window.localStorage.setItem(key as string, value as string),
+    [storageKey, JSON.stringify(appearance)],
+  );
+}
+
+export function appearanceDialog(page: Page): Locator {
+  return page.getByRole('dialog', { name: 'Appearance' });
+}
+
+export async function openAppearance(page: Page) {
+  await page.getByRole('button', { name: 'Appearance' }).click();
+  await expect(appearanceDialog(page)).toBeVisible();
+}
+
+/** The name of the element that has focus: its label, or its text. */
+export async function focusedName(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const element = document.activeElement;
+    if (!element || element === document.body) return '(page)';
+    const labelled =
+      element instanceof HTMLInputElement
+        ? element.labels?.[0]?.textContent
+        : null;
+    return (
+      element.getAttribute('aria-label') ??
+      labelled ??
+      element.textContent ??
+      ''
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+  });
+}
+
+/** Presses Tab (or Shift+Tab) and returns the names of the elements that receive focus. */
+export async function tabThrough(
+  page: Page,
+  count: number,
+  key: 'Tab' | 'Shift+Tab' = 'Tab',
+): Promise<string[]> {
+  const names: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    await page.keyboard.press(key);
+    names.push(await focusedName(page));
+  }
+  return names;
+}
+
+/** The colour a design token currently resolves to, as the browser reports it. */
+export async function tokenColour(page: Page, token: string): Promise<string> {
+  return page.evaluate((name) => {
+    const probe = document.createElement('div');
+    probe.style.color = `var(${name})`;
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  }, token);
+}
+
+interface AxeResult {
+  violations: {
+    id: string;
+    help: string;
+    nodes: { target: unknown[] }[];
+  }[];
+}
+
+/**
+ * Runs axe-core in the page and returns one readable line per violation. Unlike the component
+ * tests, this includes colour contrast, because a real browser applies the CSS.
+ */
+export async function accessibilityViolations(page: Page): Promise<string[]> {
+  await page.addScriptTag({ path: axeSource });
+  const result = await page.evaluate(() =>
+    (window as unknown as { axe: { run: () => Promise<AxeResult> } }).axe.run(),
+  );
+  return result.violations.map(
+    (violation) =>
+      `${violation.id}: ${violation.help} (${violation.nodes
+        .map((node) => node.target.join(' '))
+        .join(', ')})`,
+  );
+}

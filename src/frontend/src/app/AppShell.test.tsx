@@ -94,6 +94,8 @@ describe('AppShell navigation', () => {
     await user.tab();
     expect(screen.getByRole('link', { name: 'NEXUS' })).toHaveFocus();
     await user.tab();
+    expect(screen.getByRole('button', { name: 'Appearance' })).toHaveFocus();
+    await user.tab();
     expect(screen.getByRole('link', { name: 'Home' })).toHaveFocus();
     await user.keyboard('{Escape}');
 

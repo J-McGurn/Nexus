@@ -10,6 +10,10 @@ const paths = {
   status: 'M3 12h4l3-7 4 14 3-7h4',
   menu: 'M4 6h16M4 12h16M4 18h16',
   close: 'M6 6l12 12M18 6 6 18',
+  appearance:
+    'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+  warning: 'M12 4 3 20h18zM12 10v4.5M12 17.5h.01',
+  empty: 'M3 13h5l1.5 3h5L16 13h5M3 13l3-8h12l3 8v6H3z',
 } as const;
 
 export type IconName = keyof typeof paths;

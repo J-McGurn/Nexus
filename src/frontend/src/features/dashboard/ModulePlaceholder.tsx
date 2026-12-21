@@ -1,4 +1,5 @@
 import { Card } from '../../shared/ui/Card';
+import { EmptyState } from '../../shared/ui/EmptyState';
 import type { IconName } from '../../shared/ui/Icon';
 
 interface ModulePlaceholderProps {
@@ -10,7 +11,7 @@ interface ModulePlaceholderProps {
 export function ModulePlaceholder({ title, icon }: ModulePlaceholderProps) {
   return (
     <Card title={title} icon={icon}>
-      <p className="muted">The {title} module is not yet available.</p>
+      <EmptyState title={`The ${title} module is not yet available.`} />
     </Card>
   );
 }
