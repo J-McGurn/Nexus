@@ -50,7 +50,7 @@ The proxy also applies to `npm run preview`, which serves the production build f
 | `npm run e2e` | Build the application, serve it, and run the Playwright tests in Chrome, with the API stubbed |
 | `npm run e2e:integration` | Run the Playwright journeys against the real API and an isolated database (see End-to-end tests) |
 
-Before opening a pull request, run `typecheck`, `lint`, `format:check`, `test` and `build`. Run `e2e` too when changing the shell, the design system, focus behaviour, or colours, and `e2e:integration` when changing authentication, the API client or the preferences.
+Before opening a pull request, run `typecheck`, `lint`, `format:check`, `test` and `build`. Run `e2e` too when changing the shell, the design system, focus behaviour, or colours, and `e2e:integration` when changing authentication, the API client, the preferences, projects or tasks.
 
 ## Structure
 
@@ -59,8 +59,9 @@ src/
 ├── main.tsx              entry point: StrictMode and BrowserRouter
 ├── app/                  route table, application shell, primary navigation and appearance dialog
 ├── pages/                one component per route
-├── features/             one folder per feature: auth, dashboard, preferences, system-status
-├── shared/api/           typed HTTP client and antiforgery token used by every feature
+├── features/             one folder per feature: auth, dashboard, preferences, projects, system-status, tasks
+├── shared/               dates, list parameters in the address, and the page announcement hook
+├── shared/api/           typed HTTP client, antiforgery token, the loading hook, paging and parsing
 ├── shared/appearance/    theme and accent colour: provider, hook, browser storage and save queue
 ├── shared/ui/            design system components (see Design system below)
 ├── styles/               design tokens and global styles
@@ -69,7 +70,7 @@ src/
 
 End-to-end tests are outside `src/`, in `e2e/`, with the Playwright configurations in `playwright.config.ts` and `playwright.integration.config.ts`.
 
-Routes are `/sign-in` and `/register` (open to everyone), and `/` (home) and `*` (not found), which need a signed-in user. An anonymous visitor to a protected route is sent to `/sign-in`, with the page they asked for in `returnTo`, and is brought back to it after signing in. The shell provides a skip link, a header with the brand, a menu button, the Appearance button and the Account button, a primary navigation (`nav` named "Primary") and a `main` landmark.
+Routes are `/sign-in` and `/register` (open to everyone), and `/` (home), `/tasks`, `/tasks/:taskId`, `/projects`, `/projects/:projectId` and `*` (not found), which need a signed-in user. An anonymous visitor to a protected route is sent to `/sign-in`, with the page they asked for in `returnTo`, and is brought back to it after signing in. The shell provides a skip link, a header with the brand, a menu button, the Appearance button and the Account button, a primary navigation (`nav` named "Primary") and a `main` landmark.
 
 ## Application shell
 
@@ -77,11 +78,11 @@ On screens 48rem wide or more, the navigation is a sticky sidebar beside the con
 
 After a client-side navigation to a different path, focus moves to the `main` landmark, so that assistive technology announces the new page and the next Tab press continues from there. Focus does not move on the first page load, and the skip link works as before.
 
-Navigation items are listed in `app/navigation.ts`. An item with a `to` route is a link, and the current page is marked with `aria-current`. An item without one is shown as unavailable: it is muted, is not a link, cannot be focused, and is announced as "not yet available". Only Home has a route. Tasks, Notes, Projects and Calendar are not implemented.
+Navigation items are listed in `app/navigation.ts`. An item with a `to` route is a link, and the current page is marked with `aria-current`. An item without one is shown as unavailable: it is muted, is not a link, cannot be focused, and is announced as "not yet available". Home, Tasks and Projects have routes. A module's entry is also current on the pages of its records. Notes and Calendar are not implemented.
 
 ## Home page
 
-The home page (`features/dashboard`) shows a greeting for the local time of day (morning from 05:00, afternoon from 12:00, evening from 18:00) and today's date. Below it is a fixed grid of cards: the system status card, and a placeholder card for each module that is not yet available. The grid is a plain list in code. The widget registry, per-user layout and rearranging are **Not yet implemented**.
+The home page (`features/dashboard`) shows a greeting for the local time of day (morning from 05:00, afternoon from 12:00, evening from 18:00) and today's date. Below it is a fixed grid of cards: the system status card, a link card for Tasks and for Projects, and a placeholder card for Notes and for Calendar. The grid is a plain list in code. The widget registry, per-user layout and rearranging are **Not yet implemented**.
 
 ## Accounts
 
@@ -112,7 +113,27 @@ Features call the backend through `shared/api/http.ts`:
 - Unsafe methods carry an antiforgery token (`shared/api/antiforgery.ts`). The token is fetched when first needed, kept in memory only, forgotten after signing in and out, and, if the server rejects it, replaced and the request repeated once.
 - `setUnauthorizedHandler` registers the one function that is told when a request that needs a session gets `401`. A request whose `401` is its own result passes `handleUnauthorized: false`.
 
-Every data-backed view handles loading, success and error states. The system-status feature, which calls `GET /api/v1/health`, shows the pattern.
+Every data-backed view handles loading, success and error states. A feature keeps its types, response parsers and calls in `api.ts`, and loads with `useApiResource` (`shared/api/useApiResource.ts`):
+
+```ts
+const { state, lastValue, reload, refresh } = useApiResource(key, load);
+```
+
+- `key` names what is loaded, for example the list request as text. A new key starts a new load and aborts the previous one. `load` is given an `AbortSignal`, and may be a new function on every render.
+- `state` is `loading`, `success` with a value, or `error` with a message and HTTP status. Loading is derived: it lasts until the stored answer belongs to the current key.
+- `reload` loads again and shows loading, for a retry. `refresh` loads again and keeps the content, after a change, so that focus is not lost.
+- `lastValue` is the last value loaded for any key, which keeps paging controls in place while the next page loads.
+- There is no cache. Changes are plain `async` calls with their own pending state.
+
+The system-status feature predates the hook and has its own.
+
+### Projects and tasks
+
+List filters, search, sort and page are read from the query string and written with `shared/listParams.ts`. A value that is not one of the allowed ones falls back to the default, and changing anything but the page returns to page 1. A page past the end gives way to the last page.
+
+`shared/dates.ts` handles due dates, which are `YYYY-MM-DD` text: `localToday()` reads the local date parts (never `toISOString()`, which is the UTC date), and it is called for each request that needs it, so that a page left open past midnight does not ask about yesterday.
+
+The task form offers active projects and the task's current project, even if that is archived or not among the first 200 by name, so that saving never takes a task out of its project. When there are more than 200, the form and the filter say that only the first 200 are listed.
 
 ## Styling
 
@@ -141,6 +162,12 @@ Shared components in `shared/ui/`. Each component imports its own stylesheet.
 | `Checkbox` | A native checkbox with a label and optional hint. |
 | `RadioGroup` | A `fieldset` of native radio buttons named by its legend. |
 | `Dialog` | A modal built on the native `dialog` element. |
+| `ConfirmDialog` | Confirmation of a destructive action, with focus starting on Cancel, a pending state and an error. |
+| `FormAlert` | A problem announced with `role="alert"`, with an icon as well as colour. |
+| `SearchForm` | A `search` landmark with a labelled field, run on submit and clearable. |
+| `Pagination` | Previous, Next and "Page X of Y". The buttons stay focusable at the ends, marked `aria-disabled`. |
+| `StatusBadge` | A status in words, with an icon. |
+| `ProgressBar` | A `progressbar` with its values, and the same information as text. |
 | `EmptyState` | What to show where there is nothing to list, with an optional explanation and action. |
 | `LoadingState` | A status message with a spinner. The spinner stops moving when the user prefers reduced motion. |
 
@@ -168,7 +195,7 @@ jsdom does not implement the modal methods of the `dialog` element, so `test/set
 
 ### End-to-end tests
 
-Playwright tests in `e2e/` run in the installed Google Chrome, so no browser download is needed. Google Chrome must be installed. `npm run e2e` builds the application, serves the production build with `vite preview` on port 4179, and runs every test outside `e2e/integration/`. The tests stub the API at the network level (`e2e/support.ts`: the health endpoint, and a signed-in session whose preferences are remembered), so the backend and the database are not needed. Failed tests keep a trace in `test-results/`, which is git-ignored. Open one with `npx playwright show-trace`.
+Playwright tests in `e2e/` run in the installed Google Chrome, so no browser download is needed. Google Chrome must be installed. `npm run e2e` builds the application, serves the production build with `vite preview` on port 4179, and runs every test outside `e2e/integration/`. The tests stub the API at the network level (`e2e/support.ts`: the health endpoint, a signed-in session whose preferences are remembered, and project and task routes served by the same stateful fake as the unit tests, `src/test/fakeModules.ts`), so the backend and the database are not needed. Failed tests keep a trace in `test-results/`, which is git-ignored. Open one with `npx playwright show-trace`.
 
 | File | What it covers |
 |---|---|
@@ -177,6 +204,9 @@ Playwright tests in `e2e/` run in the installed Google Chrome, so no browser dow
 | `mobile-navigation.spec.ts` | The narrow-screen menu: hidden by default, opening, toggling, Escape, backdrop, following links, browser back, tab order, closing when focus would enter the content, widening the screen, no sideways scrolling, and the dialog fitting the screen. |
 | `anonymous.spec.ts` | An anonymous visitor: the redirect to sign in with the page to return to, the Appearance control saving to the device and making no account request, the sign-in tab order and Enter, and an axe-core audit of the sign-in and registration pages, with and without errors, for every theme and accent. |
 | `accessibility.spec.ts` | An axe-core audit, with colour contrast, of the home page loading, loaded and failed, the not-found page, the open dialog, and the open mobile menu, in the light and dark themes. The home page and dialog are also audited for each accent in both themes. |
+| `projects.spec.ts` | Creating by keyboard, editing, archiving and deleting, focus in the confirmation, filters in the address, axe audits in both themes with two accents, and a 375px screen. |
+| `tasks.spec.ts` | Creating, completing by keyboard, the task and project pages, axe audits in both themes, and a 375px screen. |
+| `task-organisation.spec.ts` | Filtering, searching, sorting and paging, the local date sent either side of midnight in two time zones, and the filters and progress bar at 375px. |
 
 ### End-to-end tests against the real API
 
@@ -194,6 +224,8 @@ Before the tests start, the migrations are applied to that database with the EF 
 | File | What it covers |
 |---|---|
 | `journeys.spec.ts` | A new account registers and its appearance survives a reload and cleared browser storage. An existing account signs out and back in, gets its preferences back, shows the right account menu, and gets the same preferences on another device. Two users share one browser and never see each other's preferences, and each gets their own back. An anonymous visitor's choice is adopted by the new account. Registration and sign-in error messages. |
+| `projects.spec.ts`, `tasks.spec.ts` | Creating, editing, archiving, completing and deleting with persistence, a project's deletion keeping its tasks, edits from two tabs, paging, and two users who cannot see, change or link each other's records. |
+| `organisation.spec.ts` | Priorities and due dates through every filter, search, sort and page, and progress as tasks are completed. |
 | `security.spec.ts` | Anonymous requests are refused. Unsafe requests without a valid antiforgery token fail, and a token is not valid after signing in or in another session. The cookies are `HttpOnly`, `SameSite=Strict` and persistent, and script cannot read them. The session survives a reload and a new tab. A request that another site starts (a link from `127.0.0.1` to `localhost`) carries no cookie. Signing out ends the session. An ended session sends the user to sign in and back to the page afterwards. An altered cookie is rejected. A server that cannot be reached leaves the page usable. Another user's preferences cannot be named or changed. |
 
 The server's own session limits (14 days sliding, 30 days absolute, and the security stamp) cannot be shown by moving a real clock, so the backend tests prove them with a clock that the test moves. An ended session is shown in the browser by removing its cookie.
