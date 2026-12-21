@@ -39,11 +39,8 @@ public static class HealthEndpoints
 
         if (report.Status != HealthStatus.Healthy)
         {
-            foreach (var (name, entry) in report.Entries.Where(e => e.Value.Status != HealthStatus.Healthy))
-            {
-                logger.LogWarning(entry.Exception, "Health check {Check} reported {Status}.", name, entry.Status);
-            }
-
+            // Nothing to log here. The health check service has already logged each failing check as an error,
+            // with its name, duration, description and exception, under the same trace ID as this request.
             return Unavailable();
         }
 

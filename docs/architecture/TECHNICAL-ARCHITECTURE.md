@@ -111,7 +111,8 @@ Authentication: **Not yet implemented.** The approach is documented in an ADR on
 - Errors use Problem Details.
 - Every user-specific endpoint applies authentication and ownership checks.
 - The OpenAPI document describes the API. It is served at `/openapi/v1.json` in the Development environment only.
-- `GET /api/v1/health` opens a database connection and returns `200`, or `503` as Problem Details when the database is unreachable. It is the only endpoint implemented.
+- Logs are written to the console as JSON, one object per line, with log scopes enabled. The `traceId` of a Problem Details response can be matched to the log lines of the same request through their `TraceId` scope. No logging package is used. See [Backend development](../operations/backend-development.md).
+- `GET /api/v1/health` runs a query against the database and returns `200`, or `503` as Problem Details when the database is unreachable. It is the only endpoint implemented.
 
 ## 9. Frontend architecture
 
@@ -174,7 +175,7 @@ Setup steps are in the [README](../../README.md). Backend and frontend setup, ru
 
 ## 14. Testing
 
-- Backend tests run against a separate local PostgreSQL test database. Testcontainers is not used. The test project is `tests/backend/Nexus.Api.Tests` (xUnit v3, run through Microsoft.Testing.Platform). It currently covers project dependency direction, startup configuration, the health endpoint, API conventions (including Problem Details for unhandled exceptions) and test database isolation. The test connection string is `ConnectionStrings:NexusTest`, and tests refuse to run against any database other than `nexus_test`. See [Backend development](../operations/backend-development.md).
+- Backend tests run against a separate local PostgreSQL test database. Testcontainers is not used. The test project is `tests/backend/Nexus.Api.Tests` (xUnit v3, run through Microsoft.Testing.Platform). It currently covers project dependency direction, startup configuration, the health endpoint, API conventions (including Problem Details for unhandled exceptions), logging (configuration, health check failure reasons, log filtering and trace ID correlation) and test database isolation. The test connection string is `ConnectionStrings:NexusTest`, and tests refuse to run against any database other than `nexus_test`. See [Backend development](../operations/backend-development.md).
 - Frontend tests use Vitest and Testing Library, run with jsdom, and sit beside the source as `*.test.ts(x)`. They stub `fetch` and need neither the backend nor the database. They currently cover the HTTP client, the system-status feature, the dashboard home page, routing, the application shell and its navigation, and the shared UI components. See [Frontend development](../operations/frontend-development.md).
 - Coverage areas: domain and application rules; API validation and authentication; cross-user data isolation; task and project relationships; dashboard layout validation; calendar date and time handling; frontend components and feature behaviour.
 - End-to-end tests (Playwright) cover critical journeys. **Not yet implemented.**

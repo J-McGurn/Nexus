@@ -24,8 +24,16 @@ public static class DependencyInjection
         services.AddDbContext<NexusDbContext>(options => options.UseNpgsql(connectionString));
 
         services.AddHealthChecks()
-            .AddDbContextCheck<NexusDbContext>(DatabaseHealthCheckName);
+            .AddDbContextCheck<NexusDbContext>(DatabaseHealthCheckName, customTestQuery: CheckDatabaseAsync);
 
         return services;
+    }
+
+    // The default check only reports whether a connection could be made, and discards the reason when it could not.
+    // Running a query lets the failure surface as an exception, which the health check records so that it can be logged.
+    private static async Task<bool> CheckDatabaseAsync(NexusDbContext context, CancellationToken cancellationToken)
+    {
+        await context.Database.ExecuteSqlRawAsync("SELECT 1", cancellationToken);
+        return true;
     }
 }
