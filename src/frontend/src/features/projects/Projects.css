@@ -1,0 +1,5 @@
+@import '../../shared/ui/Records.css';
+
+.project-progress {
+  margin-top: var(--space-2);
+}

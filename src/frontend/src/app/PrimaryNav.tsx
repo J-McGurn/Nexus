@@ -17,8 +17,9 @@ export function PrimaryNav({ open }: PrimaryNavProps) {
       <ul className="nav-list">
         {navigationItems.map((item) => (
           <li key={item.label}>
+            {/* Home is current only on itself. A module is also current on the pages of its records. */}
             {item.to ? (
-              <NavLink to={item.to} end className="nav-item">
+              <NavLink to={item.to} end={item.to === '/'} className="nav-item">
                 <Icon name={item.icon} />
                 {item.label}
               </NavLink>

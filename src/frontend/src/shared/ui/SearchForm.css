@@ -1,0 +1,18 @@
+.search-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  column-gap: var(--space-2);
+}
+
+.search-form .field {
+  flex: 1 1 14rem;
+  max-width: 28rem;
+}
+
+.search-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}

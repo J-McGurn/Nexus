@@ -7,11 +7,11 @@ export interface NavigationItem {
   to?: string;
 }
 
-/** Only Home has a route. The other modules are not implemented. */
+/** Notes and Calendar have no route: they are not implemented. */
 export const navigationItems: readonly NavigationItem[] = [
   { label: 'Home', icon: 'home', to: '/' },
-  { label: 'Tasks', icon: 'tasks' },
+  { label: 'Tasks', icon: 'tasks', to: '/tasks' },
   { label: 'Notes', icon: 'notes' },
-  { label: 'Projects', icon: 'projects' },
+  { label: 'Projects', icon: 'projects', to: '/projects' },
   { label: 'Calendar', icon: 'calendar' },
 ];

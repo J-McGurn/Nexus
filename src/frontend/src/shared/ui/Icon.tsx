@@ -15,6 +15,9 @@ const paths = {
   account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c0-3.5 3.6-6 8-6s8 2.5 8 6',
   warning: 'M12 4 3 20h18zM12 10v4.5M12 17.5h.01',
   empty: 'M3 13h5l1.5 3h5L16 13h5M3 13l3-8h12l3 8v6H3z',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  circle: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z',
+  archive: 'M3 5h18v4H3zM5 9v10h14V9M10 13h4',
 } as const;
 
 export type IconName = keyof typeof paths;

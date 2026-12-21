@@ -21,7 +21,7 @@ describe('AppShell navigation', () => {
     stubApi({ signedInAs: defaultAccount });
   });
 
-  it('lists every module, and only Home is a link', async () => {
+  it('lists every module, and only the implemented ones are links', async () => {
     await renderAt('/');
     const nav = screen.getByRole('navigation', { name: 'Primary' });
 
@@ -31,17 +31,36 @@ describe('AppShell navigation', () => {
         .map((item) => item.textContent),
     ).toEqual([
       'Home',
-      'Tasks (not yet available)',
+      'Tasks',
       'Notes (not yet available)',
-      'Projects (not yet available)',
+      'Projects',
       'Calendar (not yet available)',
     ]);
     expect(
       within(nav)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Home']);
+    ).toEqual(['Home', 'Tasks', 'Projects']);
     await screen.findByText('The NEXUS API is healthy.');
+  });
+
+  it('marks a module as current on its list and on the pages of its records', async () => {
+    const { unmount } = await renderAt('/projects');
+    expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    unmount();
+
+    await renderAt('/tasks/00000000-0000-4000-8000-000000000000');
+    expect(screen.getByRole('link', { name: 'Tasks' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute(
+      'aria-current',
+    );
+    await screen.findByRole('heading', { level: 1, name: 'Task not found' });
   });
 
   it('marks Home as the current page, and nothing on other pages', async () => {
@@ -66,14 +85,18 @@ describe('AppShell navigation', () => {
     const nav = screen.getByRole('navigation', { name: 'Primary' });
 
     const focusable = [];
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       await user.tab();
       focusable.push(document.activeElement);
     }
 
     expect(
       focusable.filter((element) => element && nav.contains(element)),
-    ).toEqual([screen.getByRole('link', { name: 'Home' })]);
+    ).toEqual(
+      ['Home', 'Tasks', 'Projects'].map((name) =>
+        within(nav).getByRole('link', { name }),
+      ),
+    );
   });
 
   it('opens and closes the menu from the keyboard, returning focus to the menu button', async () => {
@@ -186,6 +209,11 @@ describe('AppShell navigation', () => {
     screen.getByRole('link', { name: 'Home' }).focus();
     expect(menuButton).toHaveAttribute('aria-expanded', 'true');
 
+    // Through the other links of the menu, and then on into the content.
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole('link', { name: 'Projects' })).toHaveFocus();
+    expect(menuButton).toHaveAttribute('aria-expanded', 'true');
     await user.tab();
 
     expect(screen.getByRole('button', { name: 'Try again' })).toHaveFocus();
