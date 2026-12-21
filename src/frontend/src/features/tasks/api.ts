@@ -94,7 +94,7 @@ export function listTasks(
   if (request.search) query.set('q', request.search);
   if (request.sort) query.set('sort', request.sort);
   if (request.direction) query.set('direction', request.direction);
-  if (request.page) query.set('page', String(request.page));
+  if (request.page && request.page > 1) query.set('page', String(request.page));
   if (request.pageSize) query.set('pageSize', String(request.pageSize));
   return getJson(`${base}?${query}`, parsePaged(parseTask), signal);
 }

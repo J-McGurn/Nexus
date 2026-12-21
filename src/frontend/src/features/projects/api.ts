@@ -74,7 +74,7 @@ export function listProjects(
     direction: request.direction,
   });
   if (request.search) query.set('q', request.search);
-  if (request.page) query.set('page', String(request.page));
+  if (request.page && request.page > 1) query.set('page', String(request.page));
   if (request.pageSize) query.set('pageSize', String(request.pageSize));
   return getJson(`${base}?${query}`, parsePaged(parseProject), signal);
 }

@@ -38,6 +38,13 @@ function problem(status: number, title: string, extra: object = {}): Response {
   );
 }
 
+/** The API never tells the client who owns a record. */
+function withoutOwner<T extends { ownerId: string }>(record: T) {
+  const copy: Partial<T> = { ...record };
+  delete copy.ownerId;
+  return copy;
+}
+
 const notFound = () => problem(404, 'Not Found');
 const invalid = (field: string, message: string) =>
   problem(400, 'One or more validation errors occurred.', {
@@ -142,9 +149,8 @@ export class FakeModules {
   private projectResponse(project: FakeProject) {
     const own = this.tasks.filter((task) => task.projectId === project.id);
     const completed = own.filter((task) => task.status === 'completed').length;
-    const { ownerId: _, ...rest } = project;
     return {
-      ...rest,
+      ...withoutOwner(project),
       progress: {
         totalTasks: own.length,
         completedTasks: completed,
@@ -154,9 +160,8 @@ export class FakeModules {
   }
 
   private taskResponse(task: FakeTask) {
-    const { ownerId: _, ...rest } = task;
     return {
-      ...rest,
+      ...withoutOwner(task),
       projectName:
         this.projects.find((project) => project.id === task.projectId)?.name ??
         null,

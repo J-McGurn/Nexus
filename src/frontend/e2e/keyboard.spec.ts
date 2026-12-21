@@ -2,22 +2,24 @@ import { expect, test } from '@playwright/test';
 import { focusedName, stubHealth, tabThrough } from './support';
 
 test.describe('Keyboard navigation on a wide screen', () => {
-  test('tabs through the skip link, brand, Appearance, Account and Home, and skips unavailable modules', async ({
+  test('tabs through the header and the implemented modules, and skips unavailable ones', async ({
     page,
   }) => {
     await stubHealth(page, 'unavailable');
     await page.goto('/');
     await expect(page.getByRole('alert')).toBeVisible();
 
-    const order = await tabThrough(page, 6);
+    const order = await tabThrough(page, 8);
 
-    // The Menu button is hidden on wide screens, and Tasks, Notes, Projects and Calendar are not links.
+    // The Menu button is hidden on wide screens, and Notes and Calendar are not links.
     expect(order).toEqual([
       'Skip to main content',
       'NEXUS',
       'Appearance',
       'Account',
       'Home',
+      'Tasks',
+      'Projects',
       'Try again',
     ]);
   });
@@ -26,9 +28,11 @@ test.describe('Keyboard navigation on a wide screen', () => {
     await stubHealth(page, 'unavailable');
     await page.goto('/');
     await expect(page.getByRole('alert')).toBeVisible();
-    await tabThrough(page, 6);
+    await tabThrough(page, 8);
 
-    expect(await tabThrough(page, 5, 'Shift+Tab')).toEqual([
+    expect(await tabThrough(page, 7, 'Shift+Tab')).toEqual([
+      'Projects',
+      'Tasks',
       'Home',
       'Account',
       'Appearance',
@@ -37,14 +41,14 @@ test.describe('Keyboard navigation on a wide screen', () => {
     ]);
   });
 
-  test('leaves the page after Home when nothing in the content is interactive', async ({
+  test('goes on from the navigation to the links of the dashboard cards', async ({
     page,
   }) => {
     await stubHealth(page, 'healthy');
     await page.goto('/');
     await expect(page.getByText('The NEXUS API is healthy.')).toBeVisible();
 
-    const order = await tabThrough(page, 5);
+    const order = await tabThrough(page, 9);
 
     expect(order).toEqual([
       'Skip to main content',
@@ -52,6 +56,10 @@ test.describe('Keyboard navigation on a wide screen', () => {
       'Appearance',
       'Account',
       'Home',
+      'Tasks',
+      'Projects',
+      'Open Tasks',
+      'Open Projects',
     ]);
   });
 
@@ -84,7 +92,7 @@ test.describe('Keyboard navigation on a wide screen', () => {
     await page.goto('/');
     await expect(page.getByRole('alert')).toBeVisible();
 
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       await page.keyboard.press('Tab');
       const outline = await page.evaluate(() => {
         const style = getComputedStyle(document.activeElement as Element);
