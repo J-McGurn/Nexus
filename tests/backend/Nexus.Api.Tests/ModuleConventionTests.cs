@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Nexus.Api.Tests.Support;
@@ -33,6 +35,37 @@ public sealed class ModuleConventionTests
             Assert.Matches($@"db\.{otherTable}\s*\.AsNoTracking\(\)", statement);
             Assert.DoesNotMatch(@"Execute(Update|Delete)|\.(Add|Update|Remove|Attach)(Range)?\(", statement);
         }
+    }
+
+    /// <summary>
+    /// The generic guards (no redirect, no unsafe request without a token) walk every endpoint. This makes sure the
+    /// project and task endpoints are among those walked, and that each one needs authentication.
+    /// </summary>
+    [Fact]
+    public async Task Every_project_and_task_endpoint_is_enumerated_by_the_guards_and_requires_authorization()
+    {
+        await using var factory = new NexusApiFactory(TestDatabase.ConnectionString);
+        using var client = factory.CreateTestClient();
+        _ = await client.GetAsync("/api/v1/me");
+
+        var endpoints = TestEndpointRegistry.AllEndpoints(factory.Services)
+            .Where(e => Regex.IsMatch(e.RoutePattern.RawText!, "^/api/v1/(projects|tasks)"))
+            .ToList();
+        var routes = endpoints
+            .Select(e => $"{e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods[0]} {e.RoutePattern.RawText!.TrimEnd('/')}")
+            .Distinct()
+            .Order(StringComparer.Ordinal);
+
+        Assert.Equal(
+            [
+                "DELETE /api/v1/projects/{id:guid}", "DELETE /api/v1/tasks/{id:guid}",
+                "GET /api/v1/projects", "GET /api/v1/projects/{id:guid}", "GET /api/v1/tasks", "GET /api/v1/tasks/{id:guid}",
+                "POST /api/v1/projects", "POST /api/v1/projects/{id:guid}/archive", "POST /api/v1/projects/{id:guid}/unarchive",
+                "POST /api/v1/tasks", "POST /api/v1/tasks/{id:guid}/complete", "POST /api/v1/tasks/{id:guid}/reopen",
+                "PUT /api/v1/projects/{id:guid}", "PUT /api/v1/tasks/{id:guid}",
+            ],
+            routes);
+        Assert.All(endpoints, e => Assert.NotEmpty(e.Metadata.GetOrderedMetadata<IAuthorizeData>()));
     }
 
     [Fact]

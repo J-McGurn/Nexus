@@ -55,6 +55,50 @@ test('filters, searches, sorts and pages the task list', async ({ page }) => {
   await expect(page.getByText('1 task', { exact: true })).toBeVisible();
 });
 
+test('works the search, filters and sorting with the keyboard alone', async ({
+  page,
+}) => {
+  const fake = await stubModules(page);
+  fake.addTask(me, { title: 'Open one', priority: 'high' });
+  fake.addTask(me, { title: 'Done one', status: 'completed' });
+  await page.goto('/tasks');
+  await expect(titles(page)).toHaveText(['Open one']);
+
+  await page.getByRole('searchbox').focus();
+  await page.keyboard.type('one');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/q=one/);
+
+  // Search, Clear search, then the filters in reading order, each with a visible focus ring.
+  for (const next of [
+    page.getByRole('button', { name: 'Search', exact: true }),
+    page.getByRole('button', { name: 'Clear search' }),
+    page.getByLabel('Status'),
+  ]) {
+    await page.keyboard.press('Tab');
+    await expect(next).toBeFocused();
+    await expect(next).toHaveCSS('outline-style', 'solid');
+  }
+  // Arrow keys change a closed native select.
+  await page.keyboard.press('ArrowDown');
+  await expect(page).toHaveURL(/status=completed/);
+  await expect(titles(page)).toHaveText(['Done one']);
+
+  for (const label of ['Project', 'Priority', 'Due', 'Sort by', 'Direction']) {
+    await page.keyboard.press('Tab');
+    await expect(page.getByLabel(label, { exact: true })).toBeFocused();
+  }
+  await page.keyboard.press('ArrowDown');
+  await expect(page).toHaveURL(/direction=desc/);
+
+  await page.keyboard.press('Tab');
+  await expect(
+    page.getByRole('button', { name: 'Reset filters' }),
+  ).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/tasks$/);
+});
+
 // Either side of midnight, far enough from UTC that the UTC date is a different one.
 const zones = [
   {

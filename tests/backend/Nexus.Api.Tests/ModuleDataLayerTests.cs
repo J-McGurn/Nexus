@@ -78,6 +78,29 @@ public sealed class ModuleDataLayerTests
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => db.SaveChangesAsync(Ct));
     }
 
+    [Fact]
+    public async Task A_tasks_token_behaves_the_same_way()
+    {
+        var owner = await DataLayer.NewUserAsync();
+        var taskId = await DataLayer.TaskOfAsync(owner);
+        await using var db = DataLayer.Context(owner);
+        var task = await db.Tasks.SingleAsync(t => t.Id == taskId, Ct);
+        var token = db.Entry(task).Property<uint>("xmin");
+        var first = token.CurrentValue;
+
+        Assert.False(task.Reopen(DateTimeOffset.UtcNow));
+        await db.SaveChangesAsync(Ct);
+        Assert.Equal(first, token.CurrentValue);
+
+        task.Complete(DateTimeOffset.UtcNow);
+        await db.SaveChangesAsync(Ct);
+        Assert.NotEqual(first, token.CurrentValue);
+
+        token.OriginalValue = first;
+        task.Reopen(DateTimeOffset.UtcNow);
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => db.SaveChangesAsync(Ct));
+    }
+
     [Theory]
     [InlineData("\"Status\" = 'Deleted'", "CK_Projects_Status")]
     [InlineData("\"Name\" = '   '", "CK_Projects_Name_NotBlank")]

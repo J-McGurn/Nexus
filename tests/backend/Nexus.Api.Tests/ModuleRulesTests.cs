@@ -316,6 +316,19 @@ public class ServiceFoundationTests
         Assert.Equal(["description", "name"], errors.ToDictionary().Keys.Order());
     }
 
+    [Fact]
+    public void Task_rules_report_every_problem_and_return_normalised_values()
+    {
+        var errors = new ValidationErrors();
+        var (title, description) = TaskRules.Validate(errors, "  Title  ", "  ", null, null);
+
+        Assert.Equal(("Title", null), (title, description));
+        Assert.False(errors.HasErrors);
+
+        TaskRules.Validate(errors, " ", new string('a', 4001), (TaskPriority)9, new DateOnly(1999, 1, 1));
+        Assert.Equal(["description", "dueDate", "priority", "title"], errors.ToDictionary().Keys.Order(StringComparer.Ordinal));
+    }
+
     [Theory]
     [InlineData(-2, true)]
     [InlineData(0, true)]
