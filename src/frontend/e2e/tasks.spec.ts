@@ -94,6 +94,8 @@ for (const theme of ['light', 'dark'] satisfies Theme[]) {
     await saveAppearance(page, { theme, accent: 'teal' });
     await page.goto('/tasks');
     await expect(page.getByText('You have no tasks yet')).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(page.locator('html')).toHaveAttribute('data-accent', 'teal');
     await expectNoViolations(page);
 
     const task = fake.addTask(me, {

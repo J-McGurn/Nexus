@@ -116,7 +116,7 @@ function TaskView({ task, onChanged }: { task: Task; onChanged: () => void }) {
       <p>
         <Link to="/tasks">Back to tasks</Link>
       </p>
-      <div className="page-header">
+      <div className="page-header page-header--record">
         <h1>{task.title}</h1>
         <StatusBadge
           label={completed ? 'Completed' : 'Open'}

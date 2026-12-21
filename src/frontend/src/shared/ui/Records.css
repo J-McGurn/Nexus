@@ -17,9 +17,14 @@
   min-width: 0;
 }
 
+/* On a record's own page the status belongs beside the title, not at the far edge. */
+.page-header--record {
+  justify-content: flex-start;
+}
+
 .filters {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
   align-items: end;
   column-gap: var(--space-3);
 }
@@ -38,6 +43,15 @@
 }
 
 .section-header h2 {
+  margin: 0;
+}
+
+/* The count of results, and the way back from filtering them. */
+.results-summary {
+  margin: 0 0 var(--space-2);
+}
+
+.results-summary p {
   margin: 0;
 }
 

@@ -125,7 +125,7 @@ function ProjectView({
       <p>
         <Link to="/projects">Back to projects</Link>
       </p>
-      <div className="page-header">
+      <div className="page-header page-header--record">
         <h1>{project.name}</h1>
         <StatusBadge
           label={archived ? 'Archived' : 'Active'}

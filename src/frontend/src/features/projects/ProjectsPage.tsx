@@ -165,11 +165,13 @@ export function ProjectsPage() {
           <option value="desc">Descending</option>
         </SelectField>
       </div>
-      <p role="status" className="muted">
-        {total === null
-          ? ''
-          : `${total} ${total === 1 ? 'project' : 'projects'}`}
-      </p>
+      <div className="section-header results-summary">
+        <p role="status" className="muted">
+          {total === null
+            ? ''
+            : `${total} ${total === 1 ? 'project' : 'projects'}`}
+        </p>
+      </div>
 
       {projects.state.kind === 'loading' && (
         <LoadingState label="Loading projects…" />

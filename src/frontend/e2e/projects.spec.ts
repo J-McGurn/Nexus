@@ -122,6 +122,14 @@ for (const appearance of appearances) {
     // The stubbed account has no saved preferences, so the device appearance is adopted.
     await page.goto('/projects');
     await expect(page.getByText('You have no projects yet')).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-theme',
+      appearance.theme,
+    );
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-accent',
+      appearance.accent,
+    );
     await expectNoViolations(page);
 
     const project = fake.addProject(me, {
