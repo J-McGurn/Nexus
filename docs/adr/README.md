@@ -8,6 +8,7 @@ Architecture decision records (ADRs) record technical decisions that have been a
 |---|---|---|---|
 | [0001](0001-technology-stack-and-modular-monolith.md) | Technology stack and modular monolith | Accepted | 2026-12-20 |
 | [0003](0003-module-conventions.md) | Module conventions for services, ownership, relationships and concurrency | Accepted | 2026-12-21 |
+| [0004](0004-task-workflow-keys-and-history.md) | Task workflow, issue keys, history and project figures | Accepted | 2026-12-22 |
 
 ## Format
 

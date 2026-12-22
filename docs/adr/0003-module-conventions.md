@@ -34,11 +34,11 @@ Three questions had no obvious answer: where use cases are implemented when they
 
 - The concurrency token is PostgreSQL's `xmin` system column, mapped as a shadow property and exposed as the string `version`. There is no version column that the application maintains. The migration code lists `xmin`, and no physical column is created for it.
 - An update (`PUT`) replaces every editable field and must carry the `version`. A stale one is `409` with the code `concurrency_conflict`.
-- State changes such as archive and complete, and deletion, take no version. They are idempotent, and a state change that races with another save is applied again to the new state.
+- Archive and unarchive, and deletion, take no version. Archive and unarchive are idempotent, and one that races with another save is applied again to the new state. A task move takes no version either: it is judged against the status the task has, and refused with `409` when it is not allowed from there ([ADR-0004](0004-task-workflow-keys-and-history.md)).
 
 **Data conventions**
 
-- An enum that must sort by meaning is stored as a small integer with a check constraint (task priority). Other enums are stored as their names. The API uses lowercase names for both.
+- An enum that must sort by meaning is stored as a small integer with a check constraint (task status). Other enums are stored as their names. The API uses camel-case names for both.
 - A due date is a calendar date with no time or time zone. Queries that are relative to today take the caller's local date, which the server rejects when it is more than two days from its own UTC date.
 
 ## Alternatives considered

@@ -131,9 +131,15 @@ The system-status feature predates the hook and has its own.
 
 List filters, search, sort and page are read from the query string and written with `shared/listParams.ts`. A value that is not one of the allowed ones falls back to the default, and changing anything but the page returns to page 1. A page past the end gives way to the last page.
 
-`shared/dates.ts` handles due dates, which are `YYYY-MM-DD` text: `localToday()` reads the local date parts (never `toISOString()`, which is the UTC date), and it is called for each request that needs it, so that a page left open past midnight does not ask about yesterday.
+`shared/dates.ts` handles task and project dates, which are `YYYY-MM-DD` text: `localToday()` reads the local date parts (never `toISOString()`, which is the UTC date), and it is called for each request that needs it, so that a page left open past midnight does not ask about yesterday.
 
 The task form offers active projects and the task's current project, even if that is archived or not among the first 200 by name, so that saving never takes a task out of its project. When there are more than 200, the form and the filter say that only the first 200 are listed.
+
+The project page's tabs (`?tab=`) are Overview, Board, Tasks and Timeline. The Tasks tab and the Tasks page are the same component, `TaskBrowser`. Columns are a list of definitions, so that the table can be changed without rewriting it.
+
+A task's status changes only through `MoveControls` or by dragging a card on the board. Both use the `moves` that came with the task, and neither decides for itself what is allowed. Dragging is a shortcut: every move is also on a button.
+
+The full-screen task page is outside the application shell. `app/FocusOnNavigation.tsx` moves focus to the new page's `main` after any navigation.
 
 ## Styling
 
@@ -168,6 +174,8 @@ Shared components in `shared/ui/`. Each component imports its own stylesheet.
 | `Pagination` | Previous, Next and "Page X of Y". The buttons stay focusable at the ends, marked `aria-disabled`. |
 | `StatusBadge` | A status in words, with an icon. |
 | `ProgressBar` | A `progressbar` with its values, and the same information as text. |
+| `DataTable` | A table built from column definitions, with headings that sort and `aria-sort`. Narrow screens scroll the table, not the page. |
+| `Tabs` | A tab list with one panel, operated with the arrow keys, Home and End. |
 | `EmptyState` | What to show where there is nothing to list, with an optional explanation and action. |
 | `LoadingState` | A status message with a spinner. The spinner stops moving when the user prefers reduced motion. |
 
@@ -204,9 +212,9 @@ Playwright tests in `e2e/` run in the installed Google Chrome, so no browser dow
 | `mobile-navigation.spec.ts` | The narrow-screen menu: hidden by default, opening, toggling, Escape, backdrop, following links, browser back, tab order, closing when focus would enter the content, widening the screen, no sideways scrolling, and the dialog fitting the screen. |
 | `anonymous.spec.ts` | An anonymous visitor: the redirect to sign in with the page to return to, the Appearance control saving to the device and making no account request, the sign-in tab order and Enter, and an axe-core audit of the sign-in and registration pages, with and without errors, for every theme and accent. |
 | `accessibility.spec.ts` | An axe-core audit, with colour contrast, of the home page loading, loaded and failed, the not-found page, the open dialog, and the open mobile menu, in the light and dark themes. The home page and dialog are also audited for each accent in both themes. |
-| `projects.spec.ts` | Creating by keyboard, editing, archiving and deleting, focus in the confirmation, filters in the address, axe audits in both themes with two accents, and a 375px screen. |
-| `tasks.spec.ts` | Creating, completing by keyboard, the task and project pages, axe audits in both themes, and a 375px screen. |
-| `task-organisation.spec.ts` | Filtering, searching, sorting and paging, the local date sent either side of midnight in two time zones, and the filters and progress bar at 375px. |
+| `projects.spec.ts` | Creating by keyboard, editing, archiving and deleting, the project tabs, moving cards by button and by dragging, axe audits of every view in both themes, and a 375px screen. |
+| `tasks.spec.ts` | Creating, the full-screen task, moves and the workflow popup by keyboard, comments and activity, axe audits in both themes, and a 375px screen. |
+| `task-organisation.spec.ts` | Sorting by headings, filtering, searching and paging, keyboard operation, and the local date either side of midnight in two time zones. |
 
 ### End-to-end tests against the real API
 
@@ -224,8 +232,8 @@ Before the tests start, the migrations are applied to that database with the EF 
 | File | What it covers |
 |---|---|
 | `journeys.spec.ts` | A new account registers and its appearance survives a reload and cleared browser storage. An existing account signs out and back in, gets its preferences back, shows the right account menu, and gets the same preferences on another device. Two users share one browser and never see each other's preferences, and each gets their own back. An anonymous visitor's choice is adopted by the new account. Registration and sign-in error messages. |
-| `projects.spec.ts`, `tasks.spec.ts` | Creating, editing, archiving, completing and deleting with persistence, a project's deletion keeping its tasks, edits from two tabs, paging, and two users who cannot see, change or link each other's records. |
-| `organisation.spec.ts` | Priorities and due dates through every filter, search, sort and page, and progress as tasks are completed. |
+| `projects.spec.ts`, `tasks.spec.ts` | Creating, editing, archiving, moving and deleting with persistence, a project's deletion keeping its tasks, edits from two tabs, paging, and two users who cannot see, change or link each other's records. |
+| `organisation.spec.ts` | One journey through a project's figures, sorting, the board, comments, activity and the workflow, and the default order across pages. |
 | `security.spec.ts` | Anonymous requests are refused. Unsafe requests without a valid antiforgery token fail, and a token is not valid after signing in or in another session. The cookies are `HttpOnly`, `SameSite=Strict` and persistent, and script cannot read them. The session survives a reload and a new tab. A request that another site starts (a link from `127.0.0.1` to `localhost`) carries no cookie. Signing out ends the session. An ended session sends the user to sign in and back to the page afterwards. An altered cookie is rejected. A server that cannot be reached leaves the page usable. Another user's preferences cannot be named or changed. |
 
 The server's own session limits (14 days sliding, 30 days absolute, and the security stamp) cannot be shown by moving a real clock, so the backend tests prove them with a clock that the test moves. An ended session is shown in the browser by removing its cookie.
