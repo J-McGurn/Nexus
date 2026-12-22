@@ -52,15 +52,15 @@ describe('AppShell navigation', () => {
     );
     unmount();
 
-    await renderAt('/tasks/00000000-0000-4000-8000-000000000000');
-    expect(screen.getByRole('link', { name: 'Tasks' })).toHaveAttribute(
+    await renderAt('/projects/00000000-0000-4000-8000-000000000000');
+    expect(screen.getByRole('link', { name: 'Projects' })).toHaveAttribute(
       'aria-current',
       'page',
     );
     expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute(
       'aria-current',
     );
-    await screen.findByRole('heading', { level: 1, name: 'Task not found' });
+    await screen.findByRole('heading', { level: 1, name: 'Project not found' });
   });
 
   it('marks Home as the current page, and nothing on other pages', async () => {

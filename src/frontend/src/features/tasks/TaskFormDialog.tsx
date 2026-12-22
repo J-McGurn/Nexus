@@ -8,15 +8,8 @@ import { SelectField } from '../../shared/ui/SelectField';
 import { TextArea } from '../../shared/ui/TextArea';
 import { TextField } from '../../shared/ui/TextField';
 import { listProjectOptions, projectOptionLimit } from '../projects/api';
-import {
-  createTask,
-  getTask,
-  priorities,
-  priorityLabels,
-  updateTask,
-  type Task,
-  type TaskPriority,
-} from './api';
+import { createTask, getTask, updateTask, type Task } from './api';
+import { defaultPriority, priorities, priorityName } from './taskText';
 
 interface TaskFormDialogProps {
   open: boolean;
@@ -52,6 +45,7 @@ const fieldOrder = [
   'description',
   'projectId',
   'priority',
+  'startDate',
   'dueDate',
 ] as const;
 
@@ -60,7 +54,8 @@ function valuesOf(task?: Task, defaultProject?: { id: string }) {
     title: task?.title ?? '',
     description: task?.description ?? '',
     projectId: task?.projectId ?? defaultProject?.id ?? '',
-    priority: task?.priority ?? ('none' as TaskPriority),
+    priority: String(task?.priority ?? defaultPriority),
+    startDate: task?.startDate ?? '',
     dueDate: task?.dueDate ?? '',
   };
 }
@@ -118,17 +113,32 @@ function TaskForm({
     if (values.description.trim().length > 4000) {
       fields.description = 'The description must be at most 4000 characters.';
     }
-    // A half-typed date has no value, and would otherwise be saved as no date at all.
-    const dateInput =
-      form.current?.querySelector<HTMLInputElement>('[name="dueDate"]');
-    if (dateInput?.validity.badInput) {
-      fields.dueDate = 'Enter a complete date, or clear it.';
-    } else if (
+    for (const [name, label] of [
+      ['startDate', 'start date'],
+      ['dueDate', 'due date'],
+    ] as const) {
+      // A half-typed date has no value, and would otherwise be saved as no date at all.
+      const input = form.current?.querySelector<HTMLInputElement>(
+        `[name="${name}"]`,
+      );
+      const value = values[name];
+      if (input?.validity.badInput) {
+        fields[name] = 'Enter a complete date, or clear it.';
+      } else if (
+        value !== '' &&
+        (value < '2000-01-01' || value > '2100-12-31')
+      ) {
+        fields[name] =
+          `The ${label} must be between 2000-01-01 and 2100-12-31.`;
+      }
+    }
+    if (
+      !fields.startDate &&
+      values.startDate !== '' &&
       values.dueDate !== '' &&
-      (values.dueDate < '2000-01-01' || values.dueDate > '2100-12-31')
+      values.startDate > values.dueDate
     ) {
-      fields.dueDate =
-        'The due date must be between 2000-01-01 and 2100-12-31.';
+      fields.startDate = 'The start date must be on or before the due date.';
     }
     if (Object.keys(fields).length > 0) {
       fail({ fields, form: null, conflict: false });
@@ -142,7 +152,8 @@ function TaskForm({
         title: values.title,
         description: values.description.trim() || null,
         projectId: values.projectId || null,
-        priority: values.priority,
+        priority: Number(values.priority),
+        startDate: values.startDate || null,
         dueDate: values.dueDate || null,
       };
       const saved =
@@ -250,34 +261,43 @@ function TaskForm({
       >
         {priorities.map((priority) => (
           <option key={priority} value={priority}>
-            {priorityLabels[priority]}
+            {priorityName(priority)}
           </option>
         ))}
       </SelectField>
-      <TextField
-        name="dueDate"
-        type="date"
-        label="Due date"
-        min="2000-01-01"
-        max="2100-12-31"
-        value={values.dueDate}
-        error={failure.fields.dueDate}
-        onChange={(event) => set('dueDate')(event.target.value)}
-      />
+      {(
+        [
+          ['startDate', 'Start date'],
+          ['dueDate', 'Due date'],
+        ] as const
+      ).map(([name, label]) => (
+        <div key={name} className="date-field">
+          <TextField
+            name={name}
+            type="date"
+            label={label}
+            min="2000-01-01"
+            max="2100-12-31"
+            value={values[name]}
+            error={failure.fields[name]}
+            onChange={(event) => set(name)(event.target.value)}
+          />
+          {values[name] !== '' && (
+            <Button
+              variant="quiet"
+              onClick={() => {
+                set(name)('');
+                form.current
+                  ?.querySelector<HTMLElement>(`[name="${name}"]`)
+                  ?.focus();
+              }}
+            >
+              Clear {label.toLowerCase()}
+            </Button>
+          )}
+        </div>
+      ))}
       <div className="dialog-actions">
-        {values.dueDate !== '' && (
-          <Button
-            variant="quiet"
-            onClick={() => {
-              set('dueDate')('');
-              form.current
-                ?.querySelector<HTMLElement>('[name="dueDate"]')
-                ?.focus();
-            }}
-          >
-            Clear date
-          </Button>
-        )}
         <Button variant="quiet" onClick={onClose}>
           Cancel
         </Button>

@@ -52,6 +52,7 @@
   --color-border: light-dark(#858f9e, #707b8f);
   --color-success: light-dark(#166534, #6ee7a0);
   --color-danger: light-dark(#b91c1c, #ff9a9a);
+  --color-warning: light-dark(#92400e, #fcd34d);
   --color-focus: var(--color-accent);
 
   /* Accent: the default is blue. */

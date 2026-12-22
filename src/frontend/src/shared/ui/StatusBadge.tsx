@@ -5,7 +5,7 @@ interface StatusBadgeProps {
   /** The status in words. It is what says the status; the icon and colour only support it. */
   label: string;
   icon: IconName;
-  tone?: 'neutral' | 'success' | 'danger';
+  tone?: 'neutral' | 'info' | 'success' | 'danger';
 }
 
 export function StatusBadge({

@@ -1,27 +1,33 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { conflictCode } from '../../shared/api/formErrors';
 import { ApiError } from '../../shared/api/http';
 import { useApiResource } from '../../shared/api/useApiResource';
-import { formatInstant } from '../../shared/dates';
+import { readChoice } from '../../shared/listParams';
 import { Button } from '../../shared/ui/Button';
 import { ConfirmDialog } from '../../shared/ui/ConfirmDialog';
 import { FormAlert } from '../../shared/ui/FormAlert';
 import { LoadingState } from '../../shared/ui/LoadingState';
-import { ProgressBar } from '../../shared/ui/ProgressBar';
 import { StatusBadge } from '../../shared/ui/StatusBadge';
+import { Tabs } from '../../shared/ui/Tabs';
 import { useAnnouncement } from '../../shared/useAnnouncement';
 import { listTasks } from '../tasks/api';
-import { ProjectTasks } from '../tasks/ProjectTasks';
+import { TaskBrowser } from '../tasks/TaskBrowser';
+import { TaskFormDialog } from '../tasks/TaskFormDialog';
 import {
   deleteProject,
-  getProject,
-  progressText,
+  getProjectWithFigures,
   setProjectArchived,
+  type Kpi,
   type Project,
 } from './api';
+import { ProjectBoard } from './ProjectBoard';
 import { ProjectFormDialog } from './ProjectFormDialog';
+import { ProjectOverview } from './ProjectOverview';
+import { ProjectTimeline } from './ProjectTimeline';
 import './Projects.css';
+
+const tabIds = ['overview', 'board', 'tasks', 'timeline'] as const;
 
 export function ProjectDetailPage() {
   const { projectId = '' } = useParams();
@@ -31,7 +37,7 @@ export function ProjectDetailPage() {
 
 function ProjectDetail({ projectId }: { projectId: string }) {
   const project = useApiResource(`project ${projectId}`, (signal) =>
-    getProject(projectId, signal),
+    getProjectWithFigures(projectId, signal),
   );
 
   if (project.state.kind === 'success') {
@@ -77,14 +83,28 @@ function ProjectView({
   onChanged: () => void;
 }) {
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const [announcement, announce] = useAnnouncement();
   const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteProblem, setDeleteProblem] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Rebuilds the open tab after a task is added from the header.
+  const [added, setAdded] = useState(0);
   const archived = project.status === 'archived';
+  const tab = readChoice(params, 'tab', tabIds, 'overview');
+
+  const counts = project.statusCounts;
+  const taskCount =
+    counts.toDo +
+    counts.inProgress +
+    counts.blocked +
+    counts.done +
+    counts.cancelled;
+  const openCount = counts.toDo + counts.inProgress + counts.blocked;
 
   async function toggleArchived() {
     if (archiving) return;
@@ -146,6 +166,7 @@ function ProjectView({
         <Button variant="quiet" onClick={() => setConfirming(true)}>
           Delete
         </Button>
+        <Button onClick={() => setAdding(true)}>Add task</Button>
       </div>
       <p role="status" className="announcement muted">
         {announcement}
@@ -154,20 +175,52 @@ function ProjectView({
       <p className={project.description ? 'description' : 'muted'}>
         {project.description ?? 'No description'}
       </p>
-      <ProgressBar
-        label={`Progress of ${project.name}`}
-        percent={project.progress.percent}
-        text={progressText(project.progress)}
+
+      <Figures figures={project.kpis ?? []} />
+
+      <Tabs
+        label="Project views"
+        tabs={[
+          { id: 'overview', label: 'Overview' },
+          { id: 'board', label: 'Board' },
+          { id: 'tasks', label: 'Tasks', count: openCount },
+          { id: 'timeline', label: 'Timeline' },
+        ]}
+        selected={tab}
+        // Each tab starts with its own filters, so only the tab stays in the address.
+        onSelect={(next) =>
+          setParams(next === 'overview' ? {} : { tab: next }, {
+            replace: true,
+          })
+        }
+      >
+        <div key={`${tab} ${added}`}>
+          {tab === 'overview' && <ProjectOverview project={project} />}
+          {tab === 'board' && (
+            <ProjectBoard project={project} onChanged={onChanged} />
+          )}
+          {tab === 'tasks' && (
+            <TaskBrowser
+              project={{ id: project.id, name: project.name, taskCount }}
+              onChanged={onChanged}
+              announce={announce}
+            />
+          )}
+          {tab === 'timeline' && <ProjectTimeline project={project} />}
+        </div>
+      </Tabs>
+
+      <TaskFormDialog
+        open={adding}
+        defaultProject={{ id: project.id, name: project.name }}
+        onClose={() => setAdding(false)}
+        onSaved={(task) => {
+          setAdding(false);
+          announce(`${task.key} added.`);
+          setAdded((count) => count + 1);
+          onChanged();
+        }}
       />
-      <dl className="detail-list">
-        <dt>Created</dt>
-        <dd>{formatInstant(project.createdUtc)}</dd>
-        <dt>Updated</dt>
-        <dd>{formatInstant(project.updatedUtc)}</dd>
-      </dl>
-
-      <ProjectTasks project={project} onChanged={onChanged} />
-
       <ProjectFormDialog
         open={editing}
         project={project}
@@ -196,6 +249,39 @@ function ProjectView({
         <KeptTasks projectId={project.id} />
       </ConfirmDialog>
     </>
+  );
+}
+
+/** The project's key figures, in the order the server gives them. A new figure needs no change here. */
+function Figures({ figures }: { figures: Kpi[] }) {
+  return (
+    <ul className="kpis" aria-label="Key figures">
+      {figures.map((figure) => (
+        <li
+          key={figure.key}
+          className={
+            figure.key === 'overdue' && figure.value > 0
+              ? 'panel kpi kpi--alert'
+              : 'panel kpi'
+          }
+        >
+          <span className="kpi-title">{figure.title}</span>
+          <span className="kpi-value">
+            {figure.value}
+            {figure.format === 'percent' && '%'}
+          </span>
+          {figure.format === 'percent' && (
+            <span className="progress-track" aria-hidden="true">
+              <span
+                className="progress-fill"
+                style={{ width: `${figure.value}%` }}
+              />
+            </span>
+          )}
+          {figure.detail && <span className="kpi-detail">{figure.detail}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }
 

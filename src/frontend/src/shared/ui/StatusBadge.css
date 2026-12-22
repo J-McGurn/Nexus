@@ -17,6 +17,10 @@
   height: 0.875rem;
 }
 
+.badge--info {
+  color: var(--color-accent);
+}
+
 .badge--success {
   color: var(--color-success);
 }

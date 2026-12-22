@@ -1,19 +1,21 @@
 import { expect, test } from '@playwright/test';
 import {
   addTask,
-  checkbox,
+  column,
   create,
+  figures,
   heading,
+  moves,
   newProject,
   send,
-  taskList,
-  taskTitles,
+  summaries,
+  taskTable,
 } from './modules';
 import { register, uniqueEmail } from './support';
 
 // These tests use the real API and a real database. Nothing is stubbed.
 
-test('tasks are completed, moved and kept through archiving and deleting their project', async ({
+test('tasks are numbered, moved and kept through archiving and deleting their project', async ({
   page,
 }) => {
   await register(page, uniqueEmail('tasks'));
@@ -21,30 +23,38 @@ test('tasks are completed, moved and kept through archiving and deleting their p
   await newProject(page, 'Kitchen');
   await addTask(page, 'Measure the wall');
   await addTask(page, 'Order tiles');
-  await expect(page.getByText('0 of 2 tasks completed (0%)')).toBeVisible();
+  await expect(figures(page)).toContainText('0 of 2 tasks done');
 
-  await checkbox(page, 'Measure the wall').click();
-  await expect(page.getByText('1 of 2 tasks completed (50%)')).toBeVisible();
-  await page.getByLabel('Show').selectOption('completed');
-  await checkbox(page, 'Measure the wall').click();
-  await expect(page.getByText('0 of 2 tasks completed (0%)')).toBeVisible();
+  await page.getByRole('tab', { name: 'Board' }).click();
+  await moves(page, 'KIT-1')
+    .getByRole('button', { name: 'Next: In progress' })
+    .click();
+  await moves(page, 'KIT-1')
+    .getByRole('button', { name: 'Next: Done' })
+    .click();
+  await expect(column(page, 'Done')).toContainText('Measure the wall');
+  await expect(figures(page)).toContainText('1 of 2 tasks done');
 
-  // Move a task to the other project.
+  // Move a task to the other project. It keeps its key.
   await page.goto('/tasks');
-  await taskList(page).getByRole('link', { name: 'Order tiles' }).click();
+  await taskTable(page).getByRole('link', { name: 'Order tiles' }).click();
   await page.getByRole('button', { name: 'Edit' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit task' });
   await dialog.getByLabel('Project').selectOption({ label: 'Garage' });
   await dialog.getByRole('button', { name: 'Save changes' }).click();
-  await expect(page.getByRole('link', { name: 'Garage' })).toBeVisible();
+  await expect(page.getByText('Task saved.')).toBeVisible();
+  await expect(page.getByText('KIT-2 · Task')).toBeVisible();
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await expect(page.getByRole('list', { name: 'Activity' })).toContainText(
+    'Kitchen',
+  );
 
   // An archived project's tasks stay manageable.
-  await page.getByRole('link', { name: 'Garage' }).click();
+  await page.getByRole('link', { name: 'Garage' }).first().click();
   await page.getByRole('button', { name: 'Archive' }).click();
   await expect(page.getByText('Project archived.')).toBeVisible();
   await addTask(page, 'Sweep');
-  await checkbox(page, 'Sweep').click();
-  await expect(page.getByText('1 of 2 tasks completed (50%)')).toBeVisible();
+  await expect(page.getByText('GAR-1 added.')).toBeVisible();
 
   // Deleting a project keeps its tasks.
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
@@ -52,22 +62,19 @@ test('tasks are completed, moved and kept through archiving and deleting their p
   await page.getByRole('button', { name: 'Delete project' }).click();
   await expect(page.getByText('Project deleted.')).toBeVisible();
 
-  await page.goto('/tasks?status=all&sort=title');
-  await expect(taskTitles(page)).toHaveText([
+  await page.goto('/tasks?status=all&sort=title&direction=asc');
+  await expect(summaries(page)).toHaveText([
     'Measure the wall',
     'Order tiles',
     'Sweep',
   ]);
   await page.getByLabel('Project', { exact: true }).selectOption('none');
-  await expect(taskTitles(page)).toHaveText(['Order tiles', 'Sweep']);
+  await expect(summaries(page)).toHaveText(['Order tiles', 'Sweep']);
   await page.reload();
-  await expect(taskTitles(page)).toHaveText(['Order tiles', 'Sweep']);
-  await expect(checkbox(page, 'Sweep')).toBeChecked();
-  await taskList(page).getByRole('link', { name: 'Sweep' }).click();
-  await expect(page.getByText('No project')).toBeVisible();
+  await expect(taskTable(page)).toContainText('GAR-1');
 });
 
-test('a user cannot see another’s tasks or file a task in their project', async ({
+test('a user cannot see another’s tasks, comments or history', async ({
   page,
   browser,
 }) => {
@@ -77,6 +84,13 @@ test('a user cannot see another’s tasks or file a task in their project', asyn
     title: 'Owner’s task',
     projectId: project.id,
   });
+  const comment = await send(
+    page,
+    'POST',
+    `/api/v1/tasks/${task.id}/comments`,
+    { text: 'private' },
+  );
+  expect(comment.status()).toBe(201);
   const other = await (await browser.newContext()).newPage();
   await register(other, uniqueEmail('other'));
 
@@ -84,32 +98,23 @@ test('a user cannot see another’s tasks or file a task in their project', asyn
   await expect(other.getByText('No tasks match these filters')).toBeVisible();
   await other.goto(`/tasks/${task.id}`);
   await expect(heading(other, 'Task not found')).toBeVisible();
+  for (const path of ['', '/history', '/feed', '/comments']) {
+    const response = await other.request.get(`/api/v1/tasks/${task.id}${path}`);
+    expect(response.status(), path).toBe(404);
+  }
 
   const linked = await send(other, 'POST', '/api/v1/tasks', {
     title: 'Sneaky',
     projectId: project.id,
   });
   expect(linked.status()).toBe(400);
-  expect(await linked.json()).toMatchObject({
-    errors: { projectId: ['Choose one of your projects.'] },
+  const moved = await send(other, 'POST', `/api/v1/tasks/${task.id}/moves`, {
+    move: 'start',
   });
-  const own = await create(other, 'tasks', { title: 'Mine' });
-  const moved = await send(other, 'PUT', `/api/v1/tasks/${own.id}`, {
-    title: 'Mine',
-    projectId: project.id,
-    version: own.version,
-  });
-  expect(moved.status()).toBe(400);
-  const completed = await send(
-    other,
-    'POST',
-    `/api/v1/tasks/${task.id}/complete`,
-  );
-  expect(completed.status()).toBe(404);
+  expect(moved.status()).toBe(404);
 
   await page.goto(`/projects/${project.id}`);
-  await expect(page.getByText('0 of 1 task completed (0%)')).toBeVisible();
-  await expect(taskTitles(page)).toHaveText(['Owner’s task']);
+  await expect(figures(page)).toContainText('0 of 1 task done');
 });
 
 test('a task edited in another tab is not overwritten', async ({
@@ -125,8 +130,10 @@ test('a task edited in another tab is not overwritten', async ({
 
   const second = await context.newPage();
   await second.goto(`/tasks/${task.id}`);
-  await second.getByRole('button', { name: 'Complete' }).click();
-  await expect(second.getByText('Task completed.')).toBeVisible();
+  await moves(second, 'TASK-1')
+    .getByRole('button', { name: 'Next: In progress' })
+    .click();
+  await expect(second.getByText('TASK-1 moved to In progress.')).toBeVisible();
 
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   await expect(dialog.getByRole('alert')).toContainText(

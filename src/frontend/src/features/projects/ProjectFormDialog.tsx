@@ -5,7 +5,13 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { FormAlert } from '../../shared/ui/FormAlert';
 import { TextArea } from '../../shared/ui/TextArea';
 import { TextField } from '../../shared/ui/TextField';
-import { createProject, getProject, updateProject, type Project } from './api';
+import {
+  createProject,
+  getProject,
+  suggestKeyPrefix,
+  updateProject,
+  type Project,
+} from './api';
 
 interface ProjectFormDialogProps {
   open: boolean;
@@ -51,7 +57,13 @@ function ProjectForm({
 }: Omit<ProjectFormDialogProps, 'open'>) {
   const [name, setName] = useState(project?.name ?? '');
   const [description, setDescription] = useState(project?.description ?? '');
+  const [keyPrefix, setKeyPrefix] = useState(project?.keyPrefix ?? '');
+  const [targetDate, setTargetDate] = useState(project?.targetDate ?? '');
   const [version, setVersion] = useState(project?.version);
+  // A new project's prefix follows its name until the person types one.
+  const chosenPrefix = useRef(project !== undefined);
+  const prefixField = useRef<HTMLInputElement>(null);
+  const targetField = useRef<HTMLInputElement>(null);
   const [failure, setFailure] = useState(noFailure);
   const [pending, setPending] = useState(false);
   const nameField = useRef<HTMLInputElement>(null);
@@ -63,6 +75,8 @@ function ProjectForm({
     queueMicrotask(() => {
       if (next.fields.name) nameField.current?.focus();
       else if (next.fields.description) descriptionField.current?.focus();
+      else if (next.fields.keyPrefix) prefixField.current?.focus();
+      else if (next.fields.targetDate) targetField.current?.focus();
     });
   }
 
@@ -78,6 +92,14 @@ function ProjectForm({
     if (description.trim().length > 2000) {
       fields.description = 'The description must be at most 2000 characters.';
     }
+    const prefix = keyPrefix.trim();
+    if (prefix !== '' && !/^[a-z][a-z0-9]{1,9}$/i.test(prefix)) {
+      fields.keyPrefix =
+        'The key prefix must be 2 to 10 letters or digits, starting with a letter.';
+    }
+    if (targetField.current?.validity.badInput) {
+      fields.targetDate = 'Enter a complete date, or clear it.';
+    }
     if (Object.keys(fields).length > 0) {
       fail({ fields, form: null, conflict: false });
       return;
@@ -86,7 +108,12 @@ function ProjectForm({
     setFailure(noFailure);
     setPending(true);
     try {
-      const input = { name, description: description.trim() || null };
+      const input = {
+        name,
+        description: description.trim() || null,
+        keyPrefix: prefix || null,
+        targetDate: targetDate || null,
+      };
       const saved =
         project && version !== undefined
           ? await updateProject(project.id, { ...input, version })
@@ -94,7 +121,12 @@ function ProjectForm({
       onSaved(saved);
     } catch (error) {
       setPending(false);
-      const next = toFormFailure(error, ['name', 'description']);
+      const next = toFormFailure(error, [
+        'name',
+        'description',
+        'keyPrefix',
+        'targetDate',
+      ]);
       if (next.conflict) onConflict?.();
       fail(next);
     }
@@ -107,6 +139,8 @@ function ProjectForm({
       const latest = await getProject(project.id);
       setName(latest.name);
       setDescription(latest.description ?? '');
+      setKeyPrefix(latest.keyPrefix);
+      setTargetDate(latest.targetDate ?? '');
       setVersion(latest.version);
       setFailure(noFailure);
       nameField.current?.focus();
@@ -137,6 +171,16 @@ function ProjectForm({
         value={name}
         error={failure.fields.name}
         onChange={(event) => setName(event.target.value)}
+        onBlur={() => {
+          if (chosenPrefix.current || name.trim() === '') return;
+          void suggestKeyPrefix(name).then(
+            (suggestion) => {
+              if (!chosenPrefix.current) setKeyPrefix(suggestion);
+            },
+            // Without a suggestion the server chooses one when the project is saved.
+            () => {},
+          );
+        }}
       />
       <TextArea
         ref={descriptionField}
@@ -144,6 +188,34 @@ function ProjectForm({
         value={description}
         error={failure.fields.description}
         onChange={(event) => setDescription(event.target.value)}
+      />
+      <TextField
+        ref={prefixField}
+        label="Key prefix"
+        hint={
+          project?.keyPrefixLocked
+            ? 'Tasks already have keys with this prefix, so it cannot change.'
+            : `Task keys will look like ${(keyPrefix.trim() || 'WEB').toUpperCase()}-1.`
+        }
+        disabled={project?.keyPrefixLocked}
+        value={keyPrefix}
+        error={failure.fields.keyPrefix}
+        autoCapitalize="characters"
+        spellCheck={false}
+        onChange={(event) => {
+          chosenPrefix.current = event.target.value !== '';
+          setKeyPrefix(event.target.value);
+        }}
+      />
+      <TextField
+        ref={targetField}
+        type="date"
+        label="Target date"
+        min="2000-01-01"
+        max="2100-12-31"
+        value={targetDate}
+        error={failure.fields.targetDate}
+        onChange={(event) => setTargetDate(event.target.value)}
       />
       <div className="dialog-actions">
         <Button variant="quiet" onClick={onClose}>

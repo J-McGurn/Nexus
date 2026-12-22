@@ -18,6 +18,7 @@ const paths = {
   check: 'M5 12.5l4.5 4.5L19 7.5',
   circle: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z',
   archive: 'M3 5h18v4H3zM5 9v10h14V9M10 13h4',
+  progress: 'M12 4a8 8 0 1 0 8 8M12 4a8 8 0 0 1 8 8M12 8v4l3 2',
 } as const;
 
 export type IconName = keyof typeof paths;

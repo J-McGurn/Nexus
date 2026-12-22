@@ -42,3 +42,12 @@ export function dueState(
   if (dueDate === today) return 'today';
   return dueDate < today ? 'overdue' : null;
 }
+
+/** The local day and time of an instant, such as when something happened. */
+export function formatDateTime(instant: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    ...dayFormat,
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(instant));
+}

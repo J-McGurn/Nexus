@@ -19,6 +19,7 @@ export async function send(
 
 export interface Created {
   id: string;
+  key: string;
   version: string;
 }
 
@@ -35,14 +36,18 @@ export async function create(
 
 export const projectList = (page: Page) =>
   page.getByRole('list', { name: 'Projects' });
-export const taskList = (page: Page) =>
-  page.getByRole('list', { name: 'Tasks' });
-export const taskTitles = (page: Page) =>
-  taskList(page).locator('.record-title');
-export const checkbox = (page: Page, title: string) =>
-  page.getByRole('checkbox', { name: `Mark ${title} as completed` });
+export const taskTable = (page: Page) =>
+  page.getByRole('table', { name: 'Tasks' });
+export const summaries = (page: Page) =>
+  taskTable(page).locator('td.column-wide a');
 export const heading = (page: Page, name: string) =>
   page.getByRole('heading', { level: 1, name });
+export const column = (page: Page, name: string) =>
+  page.getByRole('region', { name });
+export const moves = (page: Page, key: string) =>
+  page.getByRole('group', { name: `Moves for ${key}` });
+export const figures = (page: Page) =>
+  page.getByRole('list', { name: 'Key figures' });
 
 export async function newProject(page: Page, name: string) {
   await page.goto('/projects');
@@ -59,5 +64,12 @@ export async function addTask(page: Page, title: string) {
   await dialog.getByLabel('Title').fill(title);
   await dialog.getByRole('button', { name: 'Create task' }).click();
   await expect(dialog).toBeHidden();
-  await expect(taskList(page).getByRole('link', { name: title })).toBeVisible();
+}
+
+/** A date on this device, some days from today, as the browser would write it. */
+export function day(offset: number): string {
+  const date = new Date();
+  date.setDate(date.getDate() + offset);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }

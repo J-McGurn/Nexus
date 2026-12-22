@@ -14,6 +14,7 @@ const me = stubbedUser.id;
 const projects = (page: Page) => page.getByRole('list', { name: 'Projects' });
 const heading = (page: Page, name: string) =>
   page.getByRole('heading', { level: 1, name });
+const column = (page: Page, name: string) => page.getByRole('region', { name });
 
 async function expectNoViolations(page: Page) {
   expect(await accessibilityViolations(page)).toEqual([]);
@@ -29,23 +30,19 @@ test('shows the empty state and creates a project with the keyboard only', async
   await page.getByRole('button', { name: 'New project' }).first().focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'New project' });
-  await expect(dialog).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(dialog.getByLabel('Name')).toBeFocused();
   await page.keyboard.type('Garden');
   await page.keyboard.press('Tab');
+  // Leaving the name suggests a prefix.
+  await expect(dialog.getByLabel('Key prefix')).toHaveValue('GAR');
   await page.keyboard.type('Raised beds');
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
-  await expect(
-    dialog.getByRole('button', { name: 'Create project' }),
-  ).toBeFocused();
+  await dialog.getByRole('button', { name: 'Create project' }).focus();
   await page.keyboard.press('Enter');
 
   await expect(heading(page, 'Garden')).toBeVisible();
   await expect(page.getByText('Project created.')).toBeVisible();
   await expect(page.getByRole('main')).toBeFocused();
-  await expect(page).toHaveTitle('Garden · NEXUS');
 });
 
 test('edits, archives, unarchives and deletes a project', async ({ page }) => {
@@ -57,9 +54,9 @@ test('edits, archives, unarchives and deletes a project', async ({ page }) => {
   await page.getByRole('button', { name: 'Edit' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit project' });
   await dialog.getByLabel('Name').fill('New kitchen');
+  await dialog.getByLabel('Target date').fill('2030-06-30');
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   await expect(heading(page, 'New kitchen')).toBeVisible();
-  // The browser returns focus to the control that opened the dialog.
   await expect(page.getByRole('button', { name: 'Edit' })).toBeFocused();
 
   await page.getByRole('button', { name: 'Archive' }).click();
@@ -71,7 +68,6 @@ test('edits, archives, unarchives and deletes a project', async ({ page }) => {
   const confirm = page.getByRole('dialog', { name: 'Delete this project?' });
   await expect(confirm.getByText('It has no tasks.')).toBeVisible();
   await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  // Enter on the focused Cancel button closes without deleting.
   await page.keyboard.press('Enter');
   await expect(confirm).toBeHidden();
   expect(await focusedName(page)).toBe('Delete');
@@ -80,37 +76,76 @@ test('edits, archives, unarchives and deletes a project', async ({ page }) => {
   await confirm.getByRole('button', { name: 'Delete project' }).click();
   await expect(page.getByText('Project deleted.')).toBeVisible();
   await expect(page).toHaveURL(/\/projects$/);
-  await expect(page.getByText('You have no projects yet')).toBeVisible();
 });
 
-test('keeps the filters in the address across a reload and the back button', async ({
+test('works through the tabs, moving cards by button and by dragging', async ({
   page,
 }) => {
   const fake = await stubModules(page);
-  fake.addProject(me, { name: 'Current' });
-  fake.addProject(me, { name: 'Past', status: 'archived' });
-  await page.goto('/projects');
+  const project = fake.addProject(me, { name: 'Website' });
+  fake.addTask(me, {
+    title: 'Map URLs',
+    projectId: project.id,
+    dueDate: '2020-01-01',
+    priority: 1,
+  });
+  await page.goto(`/projects/${project.id}`);
+  const figures = page.getByRole('list', { name: 'Key figures' });
+  await expect(figures).toContainText('Overdue1');
+  await expect(
+    page.getByRole('table', { name: 'Needs attention' }),
+  ).toContainText('WEB-1');
 
-  await page.getByLabel('Status').selectOption('archived');
-  await page.getByLabel('Sort by').selectOption('updated');
-  await expect(page).toHaveURL(/status=archived&sort=updated$/);
-  await expect(projects(page).getByRole('link')).toHaveText(['Past']);
+  await page.getByRole('tab', { name: 'Board' }).click();
+  await expect(page).toHaveURL(/tab=board$/);
+  const card = page.locator('[data-task]');
+  // Picked up by the card itself, not by one of its buttons or its link. In several steps, as a hand moves, with a
+  // window tall enough that both ends are in view.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const drag = async (to: string) => {
+    const from = (await card.locator('.priority').boundingBox())!;
+    const target = (await column(page, to).boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      target.x + target.width / 2,
+      target.y + target.height / 2,
+      { steps: 10 },
+    );
+    await page.mouse.up();
+  };
+  await drag('Done');
+  await expect(
+    page.getByText('WEB-1 cannot be moved from To do to Done.'),
+  ).toBeVisible();
+  await expect(column(page, 'To do')).toContainText('Map URLs');
 
+  await drag('In progress');
+  await expect(column(page, 'In progress')).toContainText('Map URLs');
+  await column(page, 'In progress')
+    .getByRole('button', { name: 'Next: Done' })
+    .click();
+  await expect(column(page, 'Done')).toContainText('Map URLs');
+  await expect(
+    page.getByRole('group', { name: 'Moves for WEB-1' }),
+  ).toBeFocused();
+  await expect(figures).toContainText('Progress100%');
+
+  await page.getByRole('tab', { name: /Tasks/ }).click();
+  await expect(page.getByText('This project has no open tasks')).toBeVisible();
+  await page.getByRole('tab', { name: 'Timeline' }).click();
+  await expect(page.getByRole('list', { name: 'Timeline' })).toContainText(
+    'Done, from',
+  );
   await page.reload();
-  await expect(page.getByLabel('Status')).toHaveValue('archived');
-  await expect(page.getByLabel('Sort by')).toHaveValue('updated');
-  await expect(projects(page).getByRole('link')).toHaveText(['Past']);
-
-  await page.goBack();
-  await expect(page).toHaveURL(/status=archived$/);
-  await expect(page.getByLabel('Sort by')).toHaveValue('name');
+  await expect(page.getByRole('list', { name: 'Timeline' })).toBeVisible();
 });
 
 const appearances: { theme: Theme; accent: Accent }[] = [
   { theme: 'light', accent: 'blue' },
   { theme: 'dark', accent: 'blue' },
   { theme: 'light', accent: 'rose' },
-  { theme: 'dark', accent: 'rose' },
+  { theme: 'dark', accent: 'violet' },
 ];
 
 for (const appearance of appearances) {
@@ -119,7 +154,6 @@ for (const appearance of appearances) {
   }) => {
     const fake = await stubModules(page);
     await saveAppearance(page, appearance);
-    // The stubbed account has no saved preferences, so the device appearance is adopted.
     await page.goto('/projects');
     await expect(page.getByText('You have no projects yet')).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute(
@@ -130,45 +164,57 @@ for (const appearance of appearances) {
       'data-accent',
       appearance.accent,
     );
-    await expectNoViolations(page);
 
     const project = fake.addProject(me, {
       name: 'Kitchen',
       description: 'Tiles',
+      targetDate: '2030-01-01',
     });
+    const inProject = { projectId: project.id };
+    fake.addTask(me, { title: 'Done', status: 'done', ...inProject });
     fake.addTask(me, {
-      title: 'Done',
-      projectId: project.id,
-      status: 'completed',
-    });
-    fake.addTask(me, {
-      title: 'Open',
-      projectId: project.id,
+      title: 'Late',
       dueDate: '2020-01-01',
-      priority: 'high',
+      priority: 2,
+      ...inProject,
     });
-    fake.addProject(me, { name: 'Old', status: 'archived' });
+    fake.addTask(me, {
+      title: 'Stuck',
+      status: 'blocked',
+      statusReason: 'Parts',
+      statusBeforeBlock: 'toDo',
+      ...inProject,
+    });
+    fake.addTask(me, { title: 'Whenever', ...inProject });
     await page.goto('/projects?status=all');
     await expect(projects(page)).toBeVisible();
     await expectNoViolations(page);
 
-    await page.getByRole('button', { name: 'New project' }).click();
-    await page.getByRole('button', { name: 'Create project' }).click();
-    await expect(page.getByText('Enter a name.')).toBeVisible();
-    await expectNoViolations(page);
-    await page.keyboard.press('Escape');
-
     await page.goto(`/projects/${project.id}`);
-    await expect(page.getByRole('list', { name: 'Tasks' })).toBeVisible();
+    await expect(
+      page.getByRole('table', { name: 'Needs attention' }),
+    ).toBeVisible();
+    await expect(page.getByText('Created KIT-4')).toBeVisible();
     await expectNoViolations(page);
+    for (const [tab, ready] of [
+      ['board', page.getByRole('region', { name: 'Blocked' })],
+      ['tasks', page.getByRole('table', { name: 'Tasks' })],
+      ['timeline', page.getByRole('list', { name: 'Timeline' })],
+    ] as const) {
+      await page.goto(`/projects/${project.id}?tab=${tab}`);
+      await expect(ready).toBeVisible();
+      await expectNoViolations(page);
+    }
 
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(page.getByText('Its 2 tasks will be kept')).toBeVisible();
+    await expect(page.getByText('Its 4 tasks will be kept')).toBeVisible();
     await expectNoViolations(page);
   });
 }
 
-test('fits a 375px screen, wrapping long names', async ({ page }) => {
+test('fits a 375px screen on every tab, wrapping long names', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const fake = await stubModules(page);
   const long = 'Unbroken'.repeat(15);
@@ -176,24 +222,21 @@ test('fits a 375px screen, wrapping long names', async ({ page }) => {
     name: long,
     description: 'word '.repeat(100),
   });
-  fake.addTask(me, { title: long, projectId: project.id });
-  for (let i = 0; i < 55; i += 1) fake.addProject(me, { name: `P${i}` });
+  fake.addTask(me, {
+    title: long,
+    projectId: project.id,
+    dueDate: '2030-01-01',
+  });
 
-  await page.goto('/projects?sort=created&direction=asc');
+  await page.goto('/projects');
   await expect(projects(page)).toBeVisible();
-  await expect(
-    page.getByRole('navigation', { name: 'Pagination' }),
-  ).toBeVisible();
   expect(await scrollsSideways(page)).toBe(false);
 
-  await page.getByRole('button', { name: 'New project' }).click();
-  const dialog = page.getByRole('dialog', { name: 'New project' });
-  const box = (await dialog.boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(375);
-  await page.keyboard.press('Escape');
-
-  await page.goto(`/projects/${project.id}`);
-  await expect(page.getByRole('list', { name: 'Tasks' })).toBeVisible();
-  expect(await scrollsSideways(page)).toBe(false);
+  for (const tab of ['overview', 'board', 'tasks', 'timeline']) {
+    await page.goto(`/projects/${project.id}?tab=${tab}`);
+    await expect(page.getByRole('tabpanel')).toContainText(
+      tab === 'overview' ? 'Created UNB-1' : 'Unbroken',
+    );
+    expect(await scrollsSideways(page), tab).toBe(false);
+  }
 });

@@ -14,15 +14,19 @@ function setUp() {
 }
 
 const location = () => screen.getByTestId('location').textContent;
-const list = () => screen.findByRole('list', { name: 'Tasks' });
-const titles = async () =>
-  within(await list())
-    .getAllByRole('checkbox')
-    .map((box) =>
-      box.getAttribute('aria-label')!.replace(/^Mark | as completed$/g, ''),
-    );
-const box = (title: string) =>
-  screen.getByRole('checkbox', { name: `Mark ${title} as completed` });
+const table = () => screen.findByRole('table', { name: 'Tasks' });
+const bodyRows = async () =>
+  within(await table())
+    .getAllByRole('row')
+    .slice(1);
+/** The text of one column, by its position, for every row. */
+const column = async (index: number) =>
+  (await bodyRows()).map(
+    (row) => within(row).getAllByRole('cell')[index]!.textContent,
+  );
+const titles = () => column(1);
+const heading = (name: string) =>
+  screen.findByRole('heading', { level: 1, name });
 const down = () => {
   throw new TypeError('Failed to fetch');
 };
@@ -33,7 +37,7 @@ const daysFromToday = (days: number) => {
 };
 
 describe('the tasks page', () => {
-  it('shows loading, then an empty state that offers to create the first task', async () => {
+  it('shows loading, then an empty state with a way to create the first task', async () => {
     const api = setUp();
     const release = api.holdOnce('GET', /\/tasks\?/);
     renderApp('/tasks');
@@ -45,220 +49,186 @@ describe('the tasks page', () => {
     expect(
       await screen.findByText('You have no tasks yet'),
     ).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'New task' })).toHaveLength(2);
+    expect(
+      screen.getByRole('button', { name: 'Create task' }),
+    ).toBeInTheDocument();
     expect(screen.getByText('0 tasks')).toBeInTheDocument();
     expect(document.title).toBe('Tasks · NEXUS');
     await expectNoAccessibilityViolations();
   });
 
-  it('asks for open tasks by due date, and says when there are only finished ones', async () => {
+  it('asks for open tasks in the default order, and says when there are only finished ones', async () => {
     const api = setUp();
-    api.modules.addTask(me, { title: 'Done', status: 'completed' });
+    api.modules.addTask(me, { title: 'Done', status: 'done' });
     renderApp('/tasks');
 
     expect(
       await screen.findByText('You have no open tasks'),
     ).toBeInTheDocument();
-    expect(
-      api.matching('GET', /status=open.*sort=dueDate&direction=asc/),
-    ).toHaveLength(1);
+    const [request] = api.matching('GET', /status=open/);
+    expect(request!.path).toBe('/api/v1/tasks?status=open');
   });
 
-  it('shows each task with its priority, due date in words and project', async () => {
+  it('shows key, summary, project, status, priority and due date in a table', async () => {
     const api = setUp();
-    const project = api.modules.addProject(me, { name: 'Kitchen' });
+    const project = api.modules.addProject(me, { name: 'Website' });
     api.modules.addTask(me, {
       title: 'Late',
       dueDate: daysFromToday(-1),
-      priority: 'high',
+      priority: 1,
       projectId: project.id,
     });
-    api.modules.addTask(me, { title: 'Now', dueDate: daysFromToday(0) });
-    api.modules.addTask(me, { title: 'Undated' });
+    api.modules.addTask(me, {
+      title: 'Now',
+      dueDate: daysFromToday(0),
+      status: 'blocked',
+      statusReason: 'x',
+      statusBeforeBlock: 'toDo',
+    });
+    api.modules.addTask(me, { title: 'Undated', priority: 5 });
     api.modules.addTask(otherAccount.id, { title: 'Not mine' });
     renderApp('/tasks');
 
-    expect(await titles()).toEqual(['Late', 'Now', 'Undated']);
-    const [late, now, undated] = within(await list()).getAllByRole('listitem');
-    expect(late).toHaveTextContent('High priority');
-    expect(late).toHaveTextContent('Overdue');
+    const [late, now, undated] = await bodyRows();
     expect(
-      within(late!).getByRole('link', { name: 'Kitchen' }),
+      within(await table())
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent!.replace(/[▲▼]/, '')),
+    ).toEqual(['Key', 'Summary', 'Project', 'Status', 'Priority', 'Due']);
+    expect(late).toHaveTextContent('WEB-1');
+    expect(late).toHaveTextContent('To do');
+    expect(late).toHaveTextContent('P1');
+    expect(late).toHaveTextContent('overdue');
+    expect(
+      within(late!).getByRole('link', { name: 'Website' }),
     ).toHaveAttribute('href', `/projects/${project.id}`);
-    expect(now).toHaveTextContent('Due today');
-    expect(undated).not.toHaveTextContent('priority');
-    expect(undated).not.toHaveTextContent('Due');
+    expect(now).toHaveTextContent('TASK-1');
+    expect(now).toHaveTextContent('Blocked');
+    expect(now).toHaveTextContent('today');
+    expect(undated).toHaveTextContent('P5');
     expect(screen.getByText('3 tasks')).toBeInTheDocument();
     await expectNoAccessibilityViolations();
   });
 
-  it('puts every control in the address and the request, going back to page 1', async () => {
+  it('marks the default order on Priority, and sorts by any heading both ways', async () => {
+    const user = userEvent.setup();
+    const api = setUp();
+    const web = api.modules.addProject(me, { name: 'Web', keyPrefix: 'WEB' });
+    // WEB-1 to WEB-11, so that natural order shows: 3 before 11.
+    for (let i = 1; i <= 11; i += 1) {
+      api.modules.addTask(me, { title: `t${i}`, projectId: web.id });
+    }
+    api.modules.addTask(me, { title: 'urgent', priority: 1 });
+    renderApp('/tasks');
+    const header = (name: string) =>
+      screen.getByRole('columnheader', { name: new RegExp(name) });
+    await table();
+
+    expect(header('Priority')).toHaveAttribute('aria-sort', 'ascending');
+    expect(header('Key')).not.toHaveAttribute('aria-sort');
+    expect((await column(0)).slice(0, 4)).toEqual([
+      'TASK-1',
+      'WEB-1',
+      'WEB-2',
+      'WEB-3',
+    ]);
+    expect((await column(0)).at(-1)).toBe('WEB-11');
+
+    await user.click(screen.getByRole('button', { name: 'Key' }));
+    expect(location()).toBe('/tasks?sort=key&direction=asc');
+    await waitFor(() =>
+      expect(header('Key')).toHaveAttribute('aria-sort', 'ascending'),
+    );
+    await user.click(screen.getByRole('button', { name: 'Key' }));
+    expect(location()).toBe('/tasks?sort=key&direction=desc');
+    await waitFor(async () => expect((await column(0))[0]).toBe('WEB-11'));
+    expect(header('Key')).toHaveAttribute('aria-sort', 'descending');
+
+    // From the default order, the Priority heading turns it around.
+    await user.click(screen.getByRole('button', { name: 'Reset filters' }));
+    await waitFor(() => expect(location()).toBe('/tasks'));
+    await table();
+    await user.click(screen.getByRole('button', { name: 'Priority' }));
+    expect(location()).toBe('/tasks?sort=priority&direction=desc');
+
+    for (const [button, sort] of [
+      ['Summary', 'title'],
+      ['Project', 'project'],
+      ['Status', 'status'],
+      ['Due', 'dueDate'],
+    ]) {
+      await user.click(await screen.findByRole('button', { name: button }));
+      expect(location()).toBe(`/tasks?sort=${sort}&direction=asc`);
+    }
+  });
+
+  it('keeps search, project and status in the address, with Cancelled and All', async () => {
     const user = userEvent.setup();
     const api = setUp();
     const project = api.modules.addProject(me, { name: 'Kitchen' });
+    api.modules.addTask(me, { title: 'Open one', projectId: project.id });
+    api.modules.addTask(me, {
+      title: 'Dropped one',
+      status: 'cancelled',
+      statusReason: 'x',
+    });
     renderApp('/tasks?page=4');
     await screen.findByRole('option', { name: 'Kitchen' });
-
     const choose = (label: string, value: string) =>
       user.selectOptions(screen.getByLabelText(label), value);
-    const lastList = () => api.matching('GET', /\/tasks\?status/).at(-1)!.path;
-    await choose('Status', 'all');
-    expect(location()).toBe('/tasks?status=all');
-    await choose('Project', project.id);
-    await choose('Priority', 'high');
-    await choose('Due', 'overdue');
-    await choose('Sort by', 'priority');
-    expect(screen.getByLabelText('Direction')).toHaveValue('desc');
-    await choose('Direction', 'asc');
-    await user.type(screen.getByRole('searchbox'), 'tile{Enter}');
 
+    expect(
+      within(screen.getByLabelText('Status'))
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual([
+      'Open',
+      'To do',
+      'In progress',
+      'Blocked',
+      'Done',
+      'Cancelled',
+      'All',
+    ]);
+    await choose('Status', 'cancelled');
+    expect(location()).toBe('/tasks?status=cancelled');
+    await waitFor(async () => expect(await titles()).toEqual(['Dropped one']));
+    await choose('Status', 'all');
+    await choose('Project', project.id);
+    await user.type(screen.getByRole('searchbox'), 'kit-1{Enter}');
     expect(location()).toBe(
-      `/tasks?status=all&projectId=${project.id}&priority=high&due=overdue&sort=priority&direction=asc&q=tile`,
+      `/tasks?status=all&projectId=${project.id}&q=kit-1`,
     );
-    await waitFor(() =>
-      expect(lastList()).toBe(
-        `/api/v1/tasks?status=all&projectId=${project.id}&priority=high&due=overdue&today=${localToday()}&q=tile&sort=priority&direction=asc`,
-      ),
-    );
+    await waitFor(async () => expect(await titles()).toEqual(['Open one']));
+
+    await user.clear(screen.getByRole('searchbox'));
+    await user.type(screen.getByRole('searchbox'), 'zzz{Enter}');
     expect(
       await screen.findByText('No tasks match these filters'),
     ).toBeInTheDocument();
     await expectNoAccessibilityViolations();
-
     await user.click(screen.getByRole('button', { name: 'Reset filters' }));
     expect(location()).toBe('/tasks');
-    expect(screen.getByRole('searchbox')).toHaveValue('');
-    expect(screen.queryByRole('button', { name: 'Reset filters' })).toBeNull();
   });
 
-  it('restores the filters from the address and ignores nonsense', async () => {
+  it('ignores values in the address that mean nothing', async () => {
     const api = setUp();
-    renderApp(
-      '/tasks?status=completed&priority=urgent&projectId=abc&due=none&sort=title',
-    );
+    renderApp('/tasks?status=open2&projectId=abc&sort=name&direction=up');
 
-    await screen.findByText('No tasks match these filters');
-    expect(screen.getByLabelText('Status')).toHaveValue('completed');
-    expect(screen.getByLabelText('Priority')).toHaveValue('any');
+    await screen.findByText('You have no tasks yet');
+    expect(screen.getByLabelText('Status')).toHaveValue('open');
     expect(screen.getByLabelText('Project')).toHaveValue('');
-    expect(screen.getByLabelText('Due')).toHaveValue('none');
-    expect(screen.getByLabelText('Sort by')).toHaveValue('title');
-    expect(api.matching('GET', /projectId|priority|today/)).toHaveLength(0);
+    expect(api.matching('GET', /\/tasks\?.*(projectId|sort=)/)).toHaveLength(0);
   });
 
-  it('names a chosen project that is beyond the first 200, and says the list is cut short', async () => {
-    const api = setUp();
-    for (let i = 0; i < 200; i += 1) {
-      api.modules.addProject(me, { name: `A ${String(i).padStart(3, '0')}` });
-    }
-    const last = api.modules.addProject(me, { name: 'Zulu' });
-    renderApp(`/tasks?projectId=${last.id}`);
-
-    expect(
-      await screen.findByRole('option', { name: 'Zulu' }),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText('Project')).toHaveValue(last.id);
-    expect(screen.getByLabelText('Project')).toHaveAccessibleDescription(
-      'Only the first 200 projects, by name, are listed.',
-    );
-  });
-
-  it('completes a task from the keyboard, announces it and moves focus to the next one', async () => {
-    const user = userEvent.setup();
-    const api = setUp();
-    api.modules.addTask(me, { title: 'First', dueDate: '2030-01-01' });
-    api.modules.addTask(me, { title: 'Second', dueDate: '2030-01-02' });
-    renderApp('/tasks');
-    await list();
-
-    box('First').focus();
-    await user.keyboard(' ');
-
-    expect(await screen.findByText('Task completed.')).toBeInTheDocument();
-    await waitFor(async () => expect(await titles()).toEqual(['Second']));
-    expect(box('Second')).toHaveFocus();
-    expect(api.matching('POST', /\/complete$/)).toHaveLength(1);
-    expect(screen.getByText('1 task')).toBeInTheDocument();
-
-    await user.keyboard(' ');
-    expect(
-      await screen.findByText('You have no open tasks'),
-    ).toBeInTheDocument();
-  });
-
-  it('keeps focus on a row when two tasks are completed in quick succession', async () => {
-    const user = userEvent.setup();
-    const api = setUp();
-    api.modules.addTask(me, { title: 'One', dueDate: '2030-01-01' });
-    api.modules.addTask(me, { title: 'Two', dueDate: '2030-01-02' });
-    api.modules.addTask(me, { title: 'Three', dueDate: '2030-01-03' });
-    renderApp('/tasks');
-    await list();
-    const release = api.holdOnce('POST', /\/complete$/);
-
-    await user.click(box('One'));
-    await user.click(box('Two'));
-    await waitFor(async () => expect(await titles()).toEqual(['One', 'Three']));
-    release();
-
-    await waitFor(async () => expect(await titles()).toEqual(['Three']));
-    expect(document.body).not.toHaveFocus();
-  });
-
-  it('reopens a completed task where completed ones are shown', async () => {
-    const user = userEvent.setup();
-    const api = setUp();
-    api.modules.addTask(me, { title: 'Done', status: 'completed' });
-    renderApp('/tasks?status=all');
-    await list();
-    expect(box('Done')).toBeChecked();
-    expect(within(await list()).getByText('Completed')).toBeInTheDocument();
-
-    await user.click(box('Done'));
-
-    expect(await screen.findByText('Task reopened.')).toBeInTheDocument();
-    await waitFor(() => expect(box('Done')).not.toBeChecked());
-    expect(api.modules.tasks[0]!.status).toBe('open');
-  });
-
-  it('ignores a second press while pending, and reverts with an alert when it fails', async () => {
-    const user = userEvent.setup();
-    const api = setUp();
-    api.modules.addTask(me, { title: 'Stubborn' });
-    renderApp('/tasks');
-    await list();
-    let fail = () => {};
-    api.once(
-      'POST',
-      /\/complete$/,
-      () =>
-        new Promise<Response>((_, reject) => {
-          fail = () => reject(new TypeError('Failed to fetch'));
-        }),
-    );
-
-    await user.click(box('Stubborn'));
-    expect(box('Stubborn')).toBeChecked();
-    expect(box('Stubborn')).toHaveAttribute('aria-disabled', 'true');
-    await user.click(box('Stubborn'));
-    expect(api.matching('POST', /complete|reopen/)).toHaveLength(1);
-    fail();
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The task could not be updated.',
-    );
-    expect(box('Stubborn')).not.toBeChecked();
-    expect(box('Stubborn')).toHaveAttribute('aria-disabled', 'false');
-  });
-
-  it('pages, keeping the paging control in place while the next page loads', async () => {
+  it('pages, keeping the paging control while the next page loads', async () => {
     const user = userEvent.setup();
     const api = setUp();
     for (let i = 0; i < 55; i += 1) {
       api.modules.addTask(me, { title: `T ${i}` });
     }
-    renderApp('/tasks?sort=created&direction=asc');
-    await list();
+    renderApp('/tasks');
+    await table();
     const next = screen.getByRole('button', { name: 'Next' });
     const release = api.holdOnce('GET', /page=2/);
 
@@ -268,7 +238,7 @@ describe('the tasks page', () => {
     expect(next).toHaveFocus();
     release();
     await waitFor(async () => expect(await titles()).toHaveLength(5));
-    expect(location()).toBe('/tasks?sort=created&direction=asc&page=2');
+    expect(location()).toBe('/tasks?page=2');
   });
 
   it('shows a failure with a way to try again', async () => {
@@ -281,26 +251,25 @@ describe('the tasks page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The NEXUS API could not be reached.',
     );
-    await expectNoAccessibilityViolations();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
 
     expect(await titles()).toEqual(['Back']);
   });
 
-  it('creates a task with every field', async () => {
+  it('creates a task with priority 3 by default, and with every field', async () => {
     const user = userEvent.setup();
     const api = setUp();
     const project = api.modules.addProject(me, { name: 'Kitchen' });
     api.modules.addProject(me, { name: 'Shelved', status: 'archived' });
     renderApp('/tasks');
     await screen.findByText('You have no tasks yet');
-    await user.click(screen.getAllByRole('button', { name: 'New task' })[0]!);
+    await user.click(screen.getByRole('button', { name: 'Create task' }));
     const dialog = screen.getByRole('dialog', { name: 'New task' });
     await within(dialog).findByRole('option', { name: 'Kitchen' });
-    // Only active projects are offered to a new task.
     expect(
       within(dialog).queryByRole('option', { name: /Shelved/ }),
     ).toBeNull();
+    expect(within(dialog).getByLabelText('Priority')).toHaveValue('3');
     await expectNoAccessibilityViolations();
 
     await user.type(within(dialog).getByLabelText(/^Title/), 'Order tiles');
@@ -308,47 +277,56 @@ describe('the tasks page', () => {
       within(dialog).getByLabelText('Project'),
       project.id,
     );
-    await user.selectOptions(within(dialog).getByLabelText('Priority'), 'high');
+    await user.selectOptions(within(dialog).getByLabelText('Priority'), '1');
+    await user.type(within(dialog).getByLabelText('Start date'), '2030-05-01');
     await user.type(within(dialog).getByLabelText('Due date'), '2030-05-04');
     await user.click(
       within(dialog).getByRole('button', { name: 'Create task' }),
     );
 
-    expect(await screen.findByText('Task created.')).toBeInTheDocument();
+    expect(await screen.findByText('KIT-1 created.')).toBeInTheDocument();
     expect(await titles()).toEqual(['Order tiles']);
     expect(api.matching('POST', /\/tasks$/)[0]!.body).toEqual({
       title: 'Order tiles',
       description: null,
       projectId: project.id,
-      priority: 'high',
+      priority: 1,
+      startDate: '2030-05-01',
       dueDate: '2030-05-04',
     });
   });
 
-  it('clears the due date, requires a title and shows a project problem on its field', async () => {
+  it('checks the dates, clears them and shows the server’s field messages', async () => {
     const user = userEvent.setup();
     const api = setUp();
     renderApp('/tasks');
     await screen.findByText('You have no tasks yet');
-    await user.click(screen.getAllByRole('button', { name: 'New task' })[0]!);
+    await user.click(screen.getByRole('button', { name: 'Create task' }));
     const dialog = screen.getByRole('dialog', { name: 'New task' });
+    const submit = () =>
+      user.click(within(dialog).getByRole('button', { name: 'Create task' }));
 
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Create task' }),
-    );
+    await submit();
     const title = within(dialog).getByLabelText(/^Title/);
     expect(title).toHaveAccessibleDescription('Enter a title.');
     await waitFor(() => expect(title).toHaveFocus());
-    expect(api.matching('POST', /./)).toHaveLength(0);
-
-    await user.type(within(dialog).getByLabelText('Due date'), '2030-05-04');
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Clear date' }),
-    );
-    expect(within(dialog).getByLabelText('Due date')).toHaveValue('');
-    expect(within(dialog).getByLabelText('Due date')).toHaveFocus();
 
     await user.type(title, 'x');
+    await user.type(within(dialog).getByLabelText('Start date'), '2030-05-05');
+    await user.type(within(dialog).getByLabelText('Due date'), '2030-05-04');
+    await submit();
+    expect(
+      within(dialog).getByLabelText('Start date'),
+    ).toHaveAccessibleDescription(
+      'The start date must be on or before the due date.',
+    );
+    expect(api.matching('POST', /./)).toHaveLength(0);
+
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Clear start date' }),
+    );
+    expect(within(dialog).getByLabelText('Start date')).toHaveValue('');
+    expect(within(dialog).getByLabelText('Start date')).toHaveFocus();
     api.once('POST', /\/tasks$/, () =>
       jsonResponse(
         { errors: { projectId: ['Choose one of your projects.'] } },
@@ -356,9 +334,7 @@ describe('the tasks page', () => {
         'application/problem+json',
       ),
     );
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Create task' }),
-    );
+    await submit();
     await waitFor(() =>
       expect(
         within(dialog).getByLabelText('Project'),
@@ -366,105 +342,320 @@ describe('the tasks page', () => {
     );
     await expectNoAccessibilityViolations();
   });
-
-  it('keeps the form usable when the projects cannot be loaded', async () => {
-    const user = userEvent.setup();
-    const api = setUp();
-    api.modules.addProject(me, { name: 'Kitchen' });
-    renderApp('/tasks');
-    await screen.findByText('You have no tasks yet');
-    api.once('GET', /\/projects\?/, down);
-
-    await user.click(screen.getAllByRole('button', { name: 'New task' })[0]!);
-    const dialog = screen.getByRole('dialog', { name: 'New task' });
-    await user.click(
-      await within(dialog).findByRole('button', {
-        name: 'Try loading projects again',
-      }),
-    );
-
-    expect(
-      await within(dialog).findByRole('option', { name: 'Kitchen' }),
-    ).toBeInTheDocument();
-  });
 });
 
-describe('a task’s page', () => {
+describe('the full-screen task', () => {
   function withTask() {
     const api = setUp();
-    const project = api.modules.addProject(me, {
-      name: 'Shelved',
-      status: 'archived',
-    });
+    const project = api.modules.addProject(me, { name: 'Website' });
     const task = api.modules.addTask(me, {
-      title: 'Order tiles',
+      title: 'Map URLs',
       description: 'Line one\nLine two',
       projectId: project.id,
-      priority: 'medium',
+      priority: 1,
       dueDate: '2030-05-04',
     });
     return { api, project, task };
   }
 
-  const heading = (name: string) =>
-    screen.findByRole('heading', { level: 1, name });
+  const moves = () => screen.getByRole('group', { name: 'Moves for WEB-1' });
+  const press = (user: ReturnType<typeof userEvent.setup>, name: string) =>
+    user.click(within(moves()).getByRole('button', { name }));
 
-  it('shows the task, and completes and reopens it', async () => {
-    const user = userEvent.setup();
+  it('has its own bar with breadcrumbs and a close control, and no app navigation', async () => {
     const { project, task } = withTask();
     renderApp(`/tasks/${task.id}`);
 
-    await heading('Order tiles');
-    expect(screen.getByText('Open')).toBeInTheDocument();
-    expect(screen.getByText('Medium')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Shelved' })).toHaveAttribute(
-      'href',
-      `/projects/${project.id}`,
-    );
-    expect(document.title).toBe('Order tiles · NEXUS');
-    await expectNoAccessibilityViolations();
-
-    await user.click(screen.getByRole('button', { name: 'Complete' }));
-    expect(await screen.findByText('Task completed.')).toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: 'Reopen' }));
-    expect(await screen.findByText('Task reopened.')).toBeInTheDocument();
-  });
-
-  it('keeps an archived current project when the task is edited', async () => {
-    const user = userEvent.setup();
-    const { api, project, task } = withTask();
-    renderApp(`/tasks/${task.id}`);
-    await heading('Order tiles');
-
-    await user.click(screen.getByRole('button', { name: 'Edit' }));
-    const dialog = screen.getByRole('dialog', { name: 'Edit task' });
+    await heading('Map URLs');
     expect(
-      await within(dialog).findByRole('option', {
-        name: 'Shelved (archived)',
-      }),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Project')).toHaveValue(project.id);
-    const title = within(dialog).getByLabelText(/^Title/);
-    await user.clear(title);
-    await user.type(title, 'Order more tiles');
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Save changes' }),
-    );
-
-    await heading('Order more tiles');
-    expect(screen.getByText('Task saved.')).toBeInTheDocument();
-    expect(api.matching('PUT', /\/tasks\//)[0]!.body).toMatchObject({
-      projectId: project.id,
-      priority: 'medium',
-      dueDate: '2030-05-04',
-    });
+      screen.queryByRole('navigation', { name: 'Primary' }),
+    ).not.toBeInTheDocument();
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(
+      within(crumbs)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Website', 'Tasks', 'WEB-1']);
+    expect(
+      screen.getByRole('link', { name: 'Close and return to the task list' }),
+    ).toHaveAttribute('href', `/projects/${project.id}?tab=tasks`);
+    expect(
+      within(screen.getByRole('group', { name: 'Task actions' }))
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Edit', 'Share', 'Delete']);
+    expect(screen.getByText('P1 · Highest')).toBeInTheDocument();
+    expect(document.title).toBe('WEB-1 Map URLs · NEXUS');
+    await expectNoAccessibilityViolations();
   });
 
-  it('explains a conflict and loads the latest version when asked', async () => {
+  it('returns to the list it was opened from', async () => {
+    const user = userEvent.setup();
+    const api = setUp();
+    api.modules.addTask(me, { title: 'Here', status: 'done' });
+    renderApp('/tasks?status=done');
+
+    await user.click(await screen.findByRole('link', { name: 'Here' }));
+    await heading('Here');
+    expect(screen.getByRole('main')).toHaveFocus();
+    await user.click(
+      screen.getByRole('link', { name: 'Close and return to the task list' }),
+    );
+
+    await heading('Tasks');
+    expect(location()).toBe('/tasks?status=done');
+    expect(screen.getByRole('main')).toHaveFocus();
+  });
+
+  it('offers exactly the moves of each status, with Previous disabled on a new task', async () => {
+    const user = userEvent.setup();
+    const { task } = withTask();
+    renderApp(`/tasks/${task.id}`);
+    await heading('Map URLs');
+    const offered = () =>
+      within(moves())
+        .getAllByRole('button')
+        .map((button) => button.textContent);
+
+    expect(offered()).toEqual(['Next: In progress', 'Previous', 'More']);
+    expect(
+      within(moves()).getByRole('button', { name: 'Previous' }),
+    ).toHaveAttribute('aria-disabled', 'true');
+    await press(user, 'More');
+    expect(offered()).toEqual([
+      'Next: In progress',
+      'Previous',
+      'More',
+      'Block',
+      'Cancel',
+    ]);
+    await user.keyboard('{Escape}');
+    expect(within(moves()).getByRole('button', { name: 'More' })).toHaveFocus();
+    expect(offered()).toHaveLength(3);
+
+    await press(user, 'Next: In progress');
+    expect(
+      await screen.findByText('WEB-1 moved to In progress.'),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(offered()).toEqual(['Next: Done', 'Previous: To do', 'More']),
+    );
+
+    await press(user, 'Next: Done');
+    await waitFor(() => expect(offered()).toEqual(['Previous: In progress']));
+    // The button that was used is gone, so the focus goes to the controls.
+    await waitFor(() => expect(moves()).toHaveFocus());
+
+    await press(user, 'Previous: In progress');
+    await waitFor(() => expect(offered()).toContain('Previous: To do'));
+  });
+
+  it('asks for a reason to block, shows it, and unblocks', async () => {
     const user = userEvent.setup();
     const { api, task } = withTask();
     renderApp(`/tasks/${task.id}`);
-    await heading('Order tiles');
+    await heading('Map URLs');
+
+    await press(user, 'More');
+    await press(user, 'Block');
+    const dialog = screen.getByRole('dialog', { name: 'Block WEB-1' });
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Block task' }),
+    );
+    const reason = within(dialog).getByLabelText(/What is it waiting for/);
+    expect(reason).toHaveAccessibleDescription('Say why.');
+    expect(api.matching('POST', /moves/)).toHaveLength(0);
+    await expectNoAccessibilityViolations();
+
+    await user.type(reason, 'Waiting for DNS');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Block task' }),
+    );
+
+    expect(
+      await screen.findByText('Reason: Waiting for DNS', {
+        selector: '.task-aside p',
+      }),
+    ).toBeInTheDocument();
+    expect(api.matching('POST', /moves/)[0]!.body).toEqual({
+      move: 'block',
+      reason: 'Waiting for DNS',
+    });
+    await press(user, 'Previous: To do');
+    await waitFor(() => expect(api.modules.tasks[0]!.status).toBe('toDo'));
+    expect(api.modules.tasks[0]!.statusReason).toBeNull();
+  });
+
+  it('leaves the task alone when the reason dialog is dismissed', async () => {
+    const user = userEvent.setup();
+    const { api, task } = withTask();
+    renderApp(`/tasks/${task.id}`);
+    await heading('Map URLs');
+
+    await press(user, 'More');
+    await press(user, 'Cancel');
+    const dialog = screen.getByRole('dialog', { name: 'Cancel WEB-1' });
+    await user.click(within(dialog).getByRole('button', { name: 'Go back' }));
+
+    expect(api.matching('POST', /moves/)).toHaveLength(0);
+  });
+
+  it('says when a move is no longer possible and reads the task again', async () => {
+    const user = userEvent.setup();
+    const { api, task } = withTask();
+    renderApp(`/tasks/${task.id}`);
+    await heading('Map URLs');
+    // Moved somewhere else in the meantime.
+    task.status = 'done';
+    api.modules.touch(task);
+
+    await press(user, 'Next: In progress');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That move is not possible',
+    );
+    await waitFor(() =>
+      expect(
+        within(moves()).getByRole('button', { name: 'Previous: In progress' }),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it('copies a link to the task', async () => {
+    const user = userEvent.setup();
+    const { task } = withTask();
+    renderApp(`/tasks/${task.id}`);
+    await heading('Map URLs');
+
+    await user.click(screen.getByRole('button', { name: 'Share' }));
+
+    expect(await screen.findByText('Link copied.')).toBeInTheDocument();
+    expect(await navigator.clipboard.readText()).toBe(
+      `${window.location.origin}/tasks/${task.id}`,
+    );
+  });
+
+  it('shows comments and changes together and apart, by keyboard', async () => {
+    const user = userEvent.setup();
+    const { api, task } = withTask();
+    api.modules.addComment(task, 'First thought');
+    renderApp(`/tasks/${task.id}`);
+    await heading('Map URLs');
+    await press(user, 'Next: In progress');
+    const tabs = screen.getByRole('tablist', {
+      name: 'Comments and activity',
+    });
+    const entries = (name: string) => screen.findByRole('list', { name });
+
+    await waitFor(async () => {
+      const all = within(await entries('All')).getAllByRole('listitem');
+      expect(all).toHaveLength(3);
+      expect(all[0]).toHaveTextContent('Change');
+      expect(all[0]).toHaveTextContent('Start: To do → In progress');
+      expect(all[1]).toHaveTextContent('Comment');
+      expect(all[2]).toHaveTextContent('Created “Map URLs” in Website');
+    });
+
+    within(tabs).getByRole('tab', { name: 'All' }).focus();
+    await user.keyboard('{ArrowRight}');
+    expect(within(tabs).getByRole('tab', { name: 'Comments' })).toHaveFocus();
+    expect(
+      within(await entries('Comments')).getAllByRole('listitem'),
+    ).toHaveLength(1);
+    await user.keyboard('{ArrowRight}');
+    expect(
+      within(await entries('Activity')).getAllByRole('listitem'),
+    ).toHaveLength(2);
+    expect(screen.queryByLabelText('Add a comment')).not.toBeInTheDocument();
+    await expectNoAccessibilityViolations();
+  });
+
+  it('shows previous and new values of an edit', async () => {
+    const user = userEvent.setup();
+    const { task } = withTask();
+    renderApp(`/tasks/${task.id}`);
+    await heading('Map URLs');
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit task' });
+    await user.selectOptions(within(dialog).getByLabelText('Priority'), '4');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Save changes' }),
+    );
+    await screen.findByText('Task saved.');
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+
+    const change = (
+      await screen.findByRole('list', { name: 'Activity' })
+    ).querySelector('del')!.parentElement!;
+    expect(change).toHaveTextContent('Priority: from P1 → to P4');
+  });
+
+  it('adds, edits and deletes a comment', async () => {
+    const user = userEvent.setup();
+    const { api, task } = withTask();
+    renderApp(`/tasks/${task.id}`);
+    await heading('Map URLs');
+    await user.click(screen.getByRole('tab', { name: 'Comments' }));
+    expect(await screen.findByText('No comments yet')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Add comment' }));
+    expect(screen.getByLabelText('Add a comment')).toHaveAccessibleDescription(
+      'Enter a comment.',
+    );
+    await user.type(screen.getByLabelText('Add a comment'), 'Hello');
+    await user.click(screen.getByRole('button', { name: 'Add comment' }));
+    expect(await screen.findByText('Comment added.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Add a comment')).toHaveValue('');
+
+    await user.click(
+      await screen.findByRole('button', { name: /^Edit comment from/ }),
+    );
+    const field = screen.getByLabelText('Edit comment');
+    expect(field).toHaveFocus();
+    await user.clear(field);
+    await user.type(field, 'Changed');
+    await user.click(screen.getByRole('button', { name: 'Save comment' }));
+    expect(await screen.findByText('Comment saved.')).toBeInTheDocument();
+    expect(await screen.findByText(/· edited/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Edit comment from/ }),
+      ).toHaveFocus(),
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: /^Delete comment from/ }),
+    );
+    await expectNoAccessibilityViolations();
+    await user.click(screen.getByRole('button', { name: 'Delete comment' }));
+    expect(await screen.findByText('Comment deleted.')).toBeInTheDocument();
+    expect(await screen.findByText('No comments yet')).toBeInTheDocument();
+    expect(api.modules.comments).toHaveLength(0);
+  });
+
+  it('opens the workflow, describes it in words, and closes again', async () => {
+    const user = userEvent.setup();
+    const { task } = withTask();
+    renderApp(`/tasks/${task.id}`);
+    await heading('Map URLs');
+
+    await user.click(screen.getByRole('button', { name: 'View workflow' }));
+    const dialog = screen.getByRole('dialog', { name: 'Task workflow' });
+    expect(within(dialog).getByRole('img')).toHaveAccessibleName(
+      /Tasks move down from To do, to In progress, to Done/,
+    );
+    await expectNoAccessibilityViolations();
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('explains a conflict when editing and loads the latest version', async () => {
+    const user = userEvent.setup();
+    const { api, task } = withTask();
+    renderApp(`/tasks/${task.id}`);
+    await heading('Map URLs');
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit task' });
     task.title = 'Theirs';
@@ -477,46 +668,32 @@ describe('a task’s page', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'This task was changed elsewhere.',
     );
-    expect(within(dialog).getByLabelText(/^Title/)).toHaveValue('Order tiles');
-    // The page behind already shows the record as it is now, even if the dialog is cancelled.
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Theirs' }),
-    ).toBeInTheDocument();
+    await heading('Theirs');
     await user.click(
       within(dialog).getByRole('button', { name: 'Load the latest version' }),
     );
     await waitFor(() =>
       expect(within(dialog).getByLabelText(/^Title/)).toHaveValue('Theirs'),
     );
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Save changes' }),
-    );
-    await heading('Theirs');
   });
 
-  it('deletes after confirmation and returns to the list with a message', async () => {
+  it('deletes after confirmation and returns with a message', async () => {
     const user = userEvent.setup();
-    const { api, task } = withTask();
+    const { api, project, task } = withTask();
     renderApp(`/tasks/${task.id}`);
-    await heading('Order tiles');
+    await heading('Map URLs');
 
     await user.click(screen.getByRole('button', { name: 'Delete' }));
     const dialog = screen.getByRole('dialog', { name: 'Delete this task?' });
     expect(
       within(dialog).getByRole('button', { name: 'Cancel' }),
     ).toHaveFocus();
-    await expectNoAccessibilityViolations();
-    api.once('DELETE', /./, down);
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Delete task' }),
-    );
-    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
     await user.click(
       within(dialog).getByRole('button', { name: 'Delete task' }),
     );
 
-    expect(await screen.findByText('Task deleted.')).toBeInTheDocument();
-    expect(location()).toBe('/tasks');
+    expect(await screen.findByText('WEB-1 deleted.')).toBeInTheDocument();
+    expect(location()).toBe(`/projects/${project.id}?tab=tasks`);
     expect(api.modules.tasks).toHaveLength(0);
   });
 

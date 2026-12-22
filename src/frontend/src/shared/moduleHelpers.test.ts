@@ -18,13 +18,21 @@ const project = {
   archivedUtc: null,
   version: '1',
   progress: { totalTasks: 0, completedTasks: 0, percent: 0 },
+  keyPrefix: 'NAM',
+  keyPrefixLocked: false,
+  targetDate: null,
+  statusCounts: { toDo: 0, inProgress: 0, blocked: 0, done: 0, cancelled: 0 },
+  kpis: null,
 };
 const task = {
   id: 't',
+  key: 'NAM-1',
   title: 'Title',
   description: null,
-  status: 'open',
-  priority: 'none',
+  status: 'toDo',
+  statusReason: null,
+  priority: 3,
+  startDate: null,
   dueDate: null,
   projectId: null,
   projectName: null,
@@ -32,6 +40,9 @@ const task = {
   createdUtc: '2026-01-01T00:00:00Z',
   updatedUtc: '2026-01-01T00:00:00Z',
   version: '1',
+  moves: [
+    { move: 'start', to: 'inProgress', control: 'next', needsReason: false },
+  ],
 };
 
 describe('response parsers', () => {
@@ -57,13 +68,19 @@ describe('response parsers', () => {
     { ...project, version: 12 },
     { ...project, progress: null },
     { ...project, progress: { totalTasks: -1 } },
+    { ...project, statusCounts: null },
+    { ...project, kpis: {} },
+    { ...project, kpis: [{ key: 'a' }] },
   ])('refuse a project of the wrong shape: %j', (body) => {
     expect(() => parseProject(body)).toThrow();
   });
 
   it.each([
-    { ...task, status: 'done' },
-    { ...task, priority: 'urgent' },
+    { ...task, status: 'open' },
+    { ...task, priority: 'high' },
+    { ...task, key: 1 },
+    { ...task, moves: null },
+    { ...task, moves: [{ move: 'jump', to: 'done', control: 'next' }] },
     { ...task, dueDate: 20260101 },
     { ...task, title: undefined },
   ])('refuse a task of the wrong shape: %j', (body) => {

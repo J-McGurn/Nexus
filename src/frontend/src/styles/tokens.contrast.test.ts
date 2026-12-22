@@ -98,6 +98,8 @@ const textPairs: [string, string][] = [
   ['--color-success', '--color-surface'],
   ['--color-danger', '--color-background'],
   ['--color-danger', '--color-surface'],
+  // Priority 2.
+  ['--color-warning', '--color-surface'],
   // The label of the destructive button.
   ['--color-surface', '--color-danger'],
 ];

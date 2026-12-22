@@ -7,11 +7,12 @@ import { SignInPage } from '../features/auth/SignInPage';
 import { AccountAppearanceProvider } from '../features/preferences/AccountAppearanceProvider';
 import { ProjectDetailPage } from '../features/projects/ProjectDetailPage';
 import { ProjectsPage } from '../features/projects/ProjectsPage';
-import { TaskDetailPage } from '../features/tasks/TaskDetailPage';
+import { TaskPage } from '../features/tasks/TaskPage';
 import { TasksPage } from '../features/tasks/TasksPage';
 import { HomePage } from '../pages/HomePage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { AppShell } from './AppShell';
+import { FocusOnNavigation } from './FocusOnNavigation';
 
 export function App() {
   return (
@@ -23,10 +24,11 @@ export function App() {
             <Route path="register" element={<RegisterPage />} />
           </Route>
           <Route element={<RequireAuth />}>
+            {/* One task fills the screen, outside the app's header and navigation. */}
+            <Route path="tasks/:taskId" element={<TaskPage />} />
             <Route element={<AppShell />}>
               <Route index element={<HomePage />} />
               <Route path="tasks" element={<TasksPage />} />
-              <Route path="tasks/:taskId" element={<TaskDetailPage />} />
               <Route path="projects" element={<ProjectsPage />} />
               <Route
                 path="projects/:projectId"
@@ -36,6 +38,7 @@ export function App() {
             </Route>
           </Route>
         </Routes>
+        <FocusOnNavigation />
       </AccountAppearanceProvider>
     </AuthProvider>
   );

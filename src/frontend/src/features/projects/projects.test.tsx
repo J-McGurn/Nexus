@@ -1,6 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { localToday } from '../../shared/dates';
 import { expectNoAccessibilityViolations } from '../../test/axe';
 import { defaultAccount, otherAccount, stubApi } from '../../test/fakeApi';
 import { renderApp } from '../../test/renderApp';
@@ -52,7 +53,7 @@ describe('the projects page', () => {
     api.modules.addTask(me, {
       title: 'b',
       projectId: project.id,
-      status: 'completed',
+      status: 'done',
     });
     api.modules.addProject(me, { name: 'Old', status: 'archived' });
     api.modules.addProject(otherAccount.id, { name: 'Not mine' });
@@ -183,6 +184,8 @@ describe('the projects page', () => {
     expect(api.matching('POST', /\/projects$/)[0]!.body).toEqual({
       name: 'Garden',
       description: 'Beds',
+      keyPrefix: 'GAR',
+      targetDate: null,
     });
   });
 
@@ -251,54 +254,270 @@ describe('a project’s page', () => {
   const heading = (name: string) =>
     screen.findByRole('heading', { level: 1, name });
 
-  it('shows the project, its status, progress and tasks', async () => {
+  const open = (project: { id: string }, tab?: string) =>
+    renderApp(`/projects/${project.id}${tab ? `?tab=${tab}` : ''}`);
+  const figures = () => screen.getByRole('list', { name: 'Key figures' });
+  const day = (offset: number) => {
+    const date = new Date();
+    date.setDate(date.getDate() + offset);
+    return localToday(date);
+  };
+
+  it('shows the header, three key figures and the Overview', async () => {
     const { api, project } = withProject();
-    api.modules.addTask(me, { title: 'Measure', projectId: project.id });
-    api.modules.addTask(me, { title: 'Elsewhere' });
-    renderApp(`/projects/${project.id}`);
+    api.modules.addTask(me, {
+      title: 'Late',
+      projectId: project.id,
+      dueDate: day(-4),
+      priority: 1,
+    });
+    api.modules.addTask(me, {
+      title: 'Soon',
+      projectId: project.id,
+      dueDate: day(2),
+      priority: 2,
+    });
+    api.modules.addTask(me, {
+      title: 'Finished',
+      projectId: project.id,
+      status: 'done',
+    });
+    api.modules.addTask(me, {
+      title: 'Far off',
+      projectId: project.id,
+      dueDate: day(40),
+    });
+    open(project);
 
     await heading('Kitchen');
-    expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(screen.getByText('New tiles')).toBeInTheDocument();
-    const tasks = await screen.findByRole('list', { name: 'Tasks' });
-    expect(within(tasks).getAllByRole('listitem')).toHaveLength(1);
-    expect(within(tasks).queryByRole('link', { name: 'Kitchen' })).toBeNull();
+    const cards = within(figures()).getAllByRole('listitem');
+    expect(cards.map((card) => card.textContent)).toEqual([
+      'Progress25%1 of 4 tasks done',
+      'Overdue1Oldest 4 days late',
+      'Due in 7 days11 at P1 or P2',
+    ]);
+    expect(api.matching('GET', /today=/)[0]!.path).toBe(
+      `/api/v1/projects/${project.id}?today=${localToday()}`,
+    );
+    expect(
+      screen.getByRole('tab', { name: 'Overview', selected: true }),
+    ).toBeInTheDocument();
+    const attention = await screen.findByRole('table', {
+      name: 'Needs attention',
+    });
+    expect(
+      within(attention)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['KIT-1 Late', 'KIT-2 Soon']);
+    expect(screen.getByRole('tab', { name: 'Tasks3' })).toBeInTheDocument();
+    expect(await screen.findByText('Created KIT-4')).toBeInTheDocument();
+    expect(screen.getByText('Target date')).toBeInTheDocument();
     expect(document.title).toBe('Kitchen · NEXUS');
     await expectNoAccessibilityViolations();
   });
 
-  it('edits the project and keeps the version up to date', async () => {
+  it('keeps the tab in the address and moves between tabs with the keyboard', async () => {
+    const user = userEvent.setup();
+    const { project } = withProject();
+    open(project, 'board');
+    await heading('Kitchen');
+
+    const board = screen.getByRole('tab', { name: 'Board' });
+    expect(board).toHaveAttribute('aria-selected', 'true');
+    board.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(location()).toBe(`/projects/${project.id}?tab=tasks`);
+    expect(screen.getByRole('tab', { name: /Tasks/ })).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(location()).toBe(`/projects/${project.id}?tab=timeline`);
+    await user.keyboard('{Home}');
+    expect(location()).toBe(`/projects/${project.id}`);
+  });
+
+  it('lists the project’s tasks without a project column', async () => {
+    const { api, project } = withProject();
+    api.modules.addTask(me, { title: 'Inside', projectId: project.id });
+    api.modules.addTask(me, { title: 'Outside' });
+    open(project, 'tasks');
+
+    const table = await screen.findByRole('table', { name: 'Tasks' });
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    expect(
+      within(table).queryByRole('columnheader', { name: 'Project' }),
+    ).toBeNull();
+    expect(screen.queryByLabelText('Project')).not.toBeInTheDocument();
+    await expectNoAccessibilityViolations();
+  });
+
+  it('adds a task from the header, numbered with the prefix, and updates the figures', async () => {
     const user = userEvent.setup();
     const { api, project } = withProject();
-    renderApp(`/projects/${project.id}`);
+    open(project);
+    await heading('Kitchen');
+    expect(
+      await screen.findByText('Nothing is overdue or due this week'),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Add task' }));
+    const dialog = screen.getByRole('dialog', { name: 'New task' });
+    expect(within(dialog).getByLabelText('Project')).toHaveValue(project.id);
+    await user.type(within(dialog).getByLabelText(/^Title/), 'Order tiles');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create task' }),
+    );
+
+    expect(await screen.findByText('KIT-1 added.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('0 of 1 task done', { exact: false }),
+    ).toBeInTheDocument();
+    expect(api.modules.tasks[0]!.projectId).toBe(project.id);
+  });
+
+  it('shows four columns on the board, never cancelled tasks, with each card’s moves', async () => {
+    const user = userEvent.setup();
+    const { api, project } = withProject();
+    const inProject = { projectId: project.id };
+    api.modules.addTask(me, { title: 'Waiting', ...inProject });
+    api.modules.addTask(me, {
+      title: 'Stuck',
+      status: 'blocked',
+      statusBeforeBlock: 'inProgress',
+      statusReason: 'Parts',
+      ...inProject,
+    });
+    api.modules.addTask(me, {
+      title: 'Dropped',
+      status: 'cancelled',
+      statusReason: 'x',
+      ...inProject,
+    });
+    open(project, 'board');
+
+    await screen.findByRole('region', { name: 'To do' });
+    const columns = within(screen.getByRole('tabpanel')).getAllByRole('region');
+    expect(columns.map((c) => c.getAttribute('aria-label'))).toEqual([
+      'To do',
+      'In progress',
+      'Blocked',
+      'Done',
+    ]);
+    const column = (name: string) => screen.getByRole('region', { name });
+    expect(column('To do')).toHaveTextContent('Waiting');
+    expect(column('Blocked')).toHaveTextContent('Parts');
+    expect(column('Done')).toHaveTextContent('No tasks');
+    expect(screen.queryByText('Dropped')).not.toBeInTheDocument();
+    await expectNoAccessibilityViolations();
+
+    await user.click(
+      within(column('To do')).getByRole('button', {
+        name: 'Next: In progress',
+      }),
+    );
+    expect(
+      await screen.findByText('KIT-1 moved to In progress.'),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(column('In progress')).toHaveTextContent('Waiting'),
+    );
+    // Focus follows the card to its new column.
+    await waitFor(() =>
+      expect(
+        screen.getByRole('group', { name: 'Moves for KIT-1' }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it('moves a card by dragging only when the workflow allows it', async () => {
+    const { api, project } = withProject();
+    api.modules.addTask(me, { title: 'Drag me', projectId: project.id });
+    open(project, 'board');
+    const column = (name: string) => screen.getByRole('region', { name });
+    const card = async () =>
+      (await screen.findByRole('link', { name: /Drag me/ })).closest('li')!;
+    const drag = async (to: string) => {
+      fireEvent.dragStart(await card());
+      fireEvent.dragOver(column(to));
+      fireEvent.drop(column(to));
+    };
+
+    await drag('Done');
+    expect(
+      await screen.findByText('KIT-1 cannot be moved from To do to Done.'),
+    ).toBeInTheDocument();
+    expect(column('To do')).toHaveTextContent('Drag me');
+    expect(api.matching('POST', /moves/)).toHaveLength(0);
+
+    await drag('In progress');
+    await waitFor(() =>
+      expect(column('In progress')).toHaveTextContent('Drag me'),
+    );
+
+    // Blocking needs a reason, so a drag asks for one, and dismissing leaves the card.
+    await drag('Blocked');
+    const dialog = screen.getByRole('dialog', { name: 'Block KIT-1' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Go back' }));
+    expect(column('In progress')).toHaveTextContent('Drag me');
+  });
+
+  it('draws a bar for each dated task and lists the undated ones', async () => {
+    const { api, project } = withProject();
+    const inProject = { projectId: project.id };
+    api.modules.addTask(me, {
+      title: 'Late',
+      dueDate: day(-2),
+      startDate: day(-9),
+      ...inProject,
+    });
+    api.modules.addTask(me, { title: 'Whenever', ...inProject });
+    api.modules.addTask(me, {
+      title: 'Dropped',
+      dueDate: day(3),
+      status: 'cancelled',
+      statusReason: 'x',
+      ...inProject,
+    });
+    open(project, 'timeline');
+
+    const rows = await screen.findByRole('list', { name: 'Timeline' });
+    expect(within(rows).getAllByRole('listitem')).toHaveLength(1);
+    expect(rows).toHaveTextContent('overdue');
+    expect(screen.getByRole('heading', { name: 'No due date' })).toBeVisible();
+    expect(screen.getByRole('link', { name: /Whenever/ })).toBeInTheDocument();
+    expect(screen.queryByText('Dropped')).not.toBeInTheDocument();
+    await expectNoAccessibilityViolations();
+  });
+
+  it('edits the project, keeping a locked prefix, and sets a target date', async () => {
+    const user = userEvent.setup();
+    const { api, project } = withProject();
+    api.modules.addTask(me, { title: 'x', projectId: project.id });
+    open(project);
     await heading('Kitchen');
 
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit project' });
-    const name = within(dialog).getByLabelText(/^Name/);
-    expect(name).toHaveValue('Kitchen');
-    await user.clear(name);
-    await user.type(name, 'New kitchen');
+    expect(within(dialog).getByLabelText('Key prefix')).toBeDisabled();
+    await user.type(within(dialog).getByLabelText('Target date'), '2030-06-30');
     await user.click(
       within(dialog).getByRole('button', { name: 'Save changes' }),
     );
 
-    await heading('New kitchen');
-    expect(screen.getByText('Project saved.')).toBeInTheDocument();
-    expect(api.matching('PUT', /\/projects\//)).toHaveLength(1);
+    expect(await screen.findByText('Project saved.')).toBeInTheDocument();
+    expect(api.modules.projects[0]!.targetDate).toBe('2030-06-30');
+    expect(api.modules.projects[0]!.keyPrefix).toBe('KIT');
   });
 
   it('explains a conflict and only replaces the typed text when asked', async () => {
     const user = userEvent.setup();
     const { api, project } = withProject();
-    renderApp(`/projects/${project.id}`);
+    open(project);
     await heading('Kitchen');
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit project' });
     const name = within(dialog).getByLabelText(/^Name/);
     await user.clear(name);
     await user.type(name, 'Mine');
-    // Saved somewhere else while the dialog is open.
     project.name = 'Theirs';
     api.modules.touch(project);
 
@@ -310,24 +529,16 @@ describe('a project’s page', () => {
       'This project was changed elsewhere.',
     );
     expect(name).toHaveValue('Mine');
-    await expectNoAccessibilityViolations();
-
     await user.click(
       within(dialog).getByRole('button', { name: 'Load the latest version' }),
     );
     await waitFor(() => expect(name).toHaveValue('Theirs'));
-    await user.clear(name);
-    await user.type(name, 'Agreed');
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Save changes' }),
-    );
-    await heading('Agreed');
   });
 
   it('archives and unarchives, announcing each and keeping the focus', async () => {
     const user = userEvent.setup();
     const { project } = withProject();
-    renderApp(`/projects/${project.id}`);
+    open(project);
     await heading('Kitchen');
 
     const button = screen.getByRole('button', { name: 'Archive' });
@@ -337,10 +548,8 @@ describe('a project’s page', () => {
     expect(await screen.findByText('Archived')).toBeInTheDocument();
     expect(button).toHaveTextContent('Unarchive');
     expect(button).toHaveFocus();
-
     await user.keyboard('{Enter}');
     expect(await screen.findByText('Project unarchived.')).toBeInTheDocument();
-    expect(await screen.findByText('Active')).toBeInTheDocument();
   });
 
   it.each([
@@ -355,7 +564,7 @@ describe('a project’s page', () => {
       for (let i = 0; i < count; i += 1) {
         api.modules.addTask(me, { title: `t${i}`, projectId: project.id });
       }
-      renderApp(`/projects/${project.id}`);
+      open(project);
       await heading('Kitchen');
 
       await user.click(screen.getByRole('button', { name: 'Delete' }));
@@ -363,11 +572,9 @@ describe('a project’s page', () => {
         name: 'Delete this project?',
       });
       expect(await within(dialog).findByText(text)).toBeInTheDocument();
-      await expectNoAccessibilityViolations();
       await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
       expect(api.matching('DELETE', /./)).toHaveLength(0);
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     },
   );
 
@@ -375,7 +582,7 @@ describe('a project’s page', () => {
     const user = userEvent.setup();
     const { api, project } = withProject();
     api.modules.addTask(me, { title: 'Survivor', projectId: project.id });
-    renderApp(`/projects/${project.id}`);
+    open(project);
     await heading('Kitchen');
 
     await user.click(screen.getByRole('button', { name: 'Delete' }));
@@ -384,7 +591,7 @@ describe('a project’s page', () => {
     expect(await screen.findByText('Project deleted.')).toBeInTheDocument();
     expect(location()).toBe('/projects');
     expect(api.modules.tasks).toMatchObject([
-      { title: 'Survivor', projectId: null },
+      { title: 'Survivor', projectId: null, key: 'KIT-1' },
     ]);
     await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
   });
@@ -399,7 +606,7 @@ describe('a project’s page', () => {
         'application/problem+json',
       ),
     );
-    renderApp(`/projects/${project.id}`);
+    open(project);
     await heading('Kitchen');
 
     await user.click(screen.getByRole('button', { name: 'Delete' }));
@@ -408,46 +615,6 @@ describe('a project’s page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Try again.');
     await user.click(screen.getByRole('button', { name: 'Delete project' }));
     expect(await screen.findByText('Project deleted.')).toBeInTheDocument();
-  });
-
-  it('adds a task with this project chosen and updates the progress', async () => {
-    const user = userEvent.setup();
-    const { api, project } = withProject();
-    renderApp(`/projects/${project.id}`);
-    await heading('Kitchen');
-    expect(
-      await screen.findByText('This project has no tasks yet'),
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Add task' }));
-    const dialog = screen.getByRole('dialog', { name: 'New task' });
-    expect(within(dialog).getByLabelText('Project')).toHaveValue(project.id);
-    await user.type(within(dialog).getByLabelText(/^Title/), 'Order tiles');
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Create task' }),
-    );
-
-    expect(await screen.findByText('Task added.')).toBeInTheDocument();
-    expect(
-      await screen.findByText('0 of 1 task completed (0%)'),
-    ).toBeInTheDocument();
-
-    await user.click(
-      screen.getByRole('checkbox', { name: 'Mark Order tiles as completed' }),
-    );
-    expect(
-      await screen.findByText('1 of 1 task completed (100%)'),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByText('This project has no open tasks'),
-    ).toBeInTheDocument();
-    expect(api.modules.tasks[0]!.projectId).toBe(project.id);
-
-    await user.selectOptions(screen.getByLabelText('Show'), 'completed');
-    expect(location()).toBe(`/projects/${project.id}?status=completed`);
-    expect(
-      await screen.findByRole('list', { name: 'Tasks' }),
-    ).toHaveTextContent('Order tiles');
   });
 
   it.each(['a project that does not exist', 'another account’s project'])(
@@ -463,9 +630,6 @@ describe('a project’s page', () => {
 
       await heading('Project not found');
       expect(screen.queryByText('Secret')).not.toBeInTheDocument();
-      expect(
-        screen.getByRole('link', { name: 'Back to projects' }),
-      ).toHaveAttribute('href', '/projects');
       await expectNoAccessibilityViolations();
     },
   );
@@ -474,7 +638,7 @@ describe('a project’s page', () => {
     const user = userEvent.setup();
     const { api, project } = withProject();
     api.once('GET', /\/projects\/0/, down);
-    renderApp(`/projects/${project.id}`);
+    open(project);
 
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Try again' }));

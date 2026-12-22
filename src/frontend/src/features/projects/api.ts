@@ -1,5 +1,6 @@
 import { getJson, requestJson } from '../../shared/api/http';
 import { parsePaged, type Paged } from '../../shared/api/paging';
+import { localToday } from '../../shared/dates';
 import {
   asCount,
   asNullableString,
@@ -19,11 +20,34 @@ export interface ProjectProgress {
   percent: number;
 }
 
+export interface Kpi {
+  key: string;
+  title: string;
+  format: 'percent' | 'count';
+  value: number;
+  detail: string | null;
+}
+
+export interface StatusCounts {
+  toDo: number;
+  inProgress: number;
+  blocked: number;
+  done: number;
+  cancelled: number;
+}
+
 export interface Project {
   id: string;
   name: string;
   description: string | null;
   status: ProjectStatus;
+  /** Tasks created in the project are numbered with it. */
+  keyPrefix: string;
+  keyPrefixLocked: boolean;
+  targetDate: string | null;
+  statusCounts: StatusCounts;
+  /** Sent only when one project is read. */
+  kpis: Kpi[] | null;
   createdUtc: string;
   updatedUtc: string;
   archivedUtc: string | null;
@@ -32,10 +56,37 @@ export interface Project {
   progress: ProjectProgress;
 }
 
+function parseKpi(body: unknown): Kpi {
+  const value = asRecord(body);
+  if (typeof value.value !== 'number') throw new Error('A figure is missing.');
+  return {
+    key: asString(value.key),
+    title: asString(value.title),
+    format: asOneOf(value.format, ['percent', 'count']),
+    value: value.value,
+    detail: asNullableString(value.detail),
+  };
+}
+
 export function parseProject(body: unknown): Project {
   const value = asRecord(body);
   const progress = asRecord(value.progress);
+  const counts = asRecord(value.statusCounts);
+  if (value.kpis !== null && !Array.isArray(value.kpis)) {
+    throw new Error('The figures are not a list.');
+  }
   return {
+    keyPrefix: asString(value.keyPrefix),
+    keyPrefixLocked: value.keyPrefixLocked === true,
+    targetDate: asNullableString(value.targetDate),
+    statusCounts: {
+      toDo: asCount(counts.toDo),
+      inProgress: asCount(counts.inProgress),
+      blocked: asCount(counts.blocked),
+      done: asCount(counts.done),
+      cancelled: asCount(counts.cancelled),
+    },
+    kpis: value.kpis === null ? null : value.kpis.map(parseKpi),
     id: asString(value.id),
     name: asString(value.name),
     description: asNullableString(value.description),
@@ -101,9 +152,27 @@ export function getProject(id: string, signal?: AbortSignal): Promise<Project> {
   return getJson(pathOf(id), parseProject, signal);
 }
 
+/** A project with its key figures, which depend on the date on this device. */
+export function getProjectWithFigures(
+  id: string,
+  signal?: AbortSignal,
+): Promise<Project> {
+  return getJson(`${pathOf(id)}?today=${localToday()}`, parseProject, signal);
+}
+
+export function suggestKeyPrefix(name: string): Promise<string> {
+  return getJson(
+    `${base}/key-suggestion?${new URLSearchParams({ name })}`,
+    (body) => asString(asRecord(body).prefix),
+  );
+}
+
 export interface ProjectInput {
   name: string;
   description: string | null;
+  /** Null lets the server choose one, or keeps the current one. */
+  keyPrefix: string | null;
+  targetDate: string | null;
 }
 
 export function createProject(input: ProjectInput): Promise<Project> {
