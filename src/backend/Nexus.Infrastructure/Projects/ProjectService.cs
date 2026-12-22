@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Nexus.Application.Common;
+using Nexus.Application.Notes;
 using Nexus.Application.Ownership;
 using Nexus.Application.Projects;
 using Nexus.Application.Tasks;
@@ -11,10 +12,11 @@ namespace Nexus.Infrastructure.Projects;
 
 /// <summary>
 /// The current user's projects. Every query names the owner as well as relying on the query filter. Tasks are only
-/// read here, to count and calculate; they and their keys are changed through the Tasks module's interfaces.
+/// read here, to count and calculate; they and their keys are changed through the Tasks module's interfaces, and notes
+/// through the Notes module's.
 /// </summary>
 public sealed class ProjectService(
-    NexusDbContext db, ICurrentUser currentUser, TimeProvider time, ITaskService tasks, ITaskKeys keys)
+    NexusDbContext db, ICurrentUser currentUser, TimeProvider time, ITaskService tasks, ITaskKeys keys, INoteService notes)
     : IProjectService
 {
     private const int Attempts = 3;
@@ -233,14 +235,15 @@ public sealed class ProjectService(
     {
         var ownerId = currentUser.GetRequiredUserId();
 
-        // The Tasks module unlinks its own records, on the same context and so in the same transaction. Leaving this
-        // method without committing rolls both steps back. The project's key prefix stays claimed for ever.
+        // The Tasks and Notes modules clear their own references, on the same context and so in the same transaction.
+        // Leaving this method without committing rolls every step back. The project's key prefix stays claimed for ever.
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         int deleted;
         try
         {
             await tasks.UnlinkFromProjectAsync(id, cancellationToken);
+            await notes.ClearProjectAssociationsAsync(id, cancellationToken);
             deleted = await db.Projects
                 .Where(p => p.OwnerId == ownerId && p.Id == id)
                 .ExecuteDeleteAsync(cancellationToken);
@@ -252,7 +255,7 @@ public sealed class ProjectService(
         }
         catch (Exception exception) when (DatabaseErrors.IsForeignKeyViolation(exception))
         {
-            // A task was linked to the project after the unlink.
+            // A task, note or folder was linked to the project after the unlink.
             return new ServiceResult.Conflict();
         }
 

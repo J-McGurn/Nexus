@@ -7,7 +7,7 @@ import './Dashboard.css';
 /** The modules that have no widget yet. One with a route is implemented, and its card leads to it. */
 const modules: readonly { title: string; icon: IconName; to?: string }[] = [
   { title: 'Tasks', icon: 'tasks', to: '/tasks' },
-  { title: 'Notes', icon: 'notes' },
+  { title: 'Notes', icon: 'notes', to: '/notes' },
   { title: 'Projects', icon: 'projects', to: '/projects' },
   { title: 'Calendar', icon: 'calendar' },
 ];

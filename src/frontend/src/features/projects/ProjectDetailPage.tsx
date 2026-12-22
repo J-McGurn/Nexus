@@ -259,6 +259,10 @@ function ProjectView({
       >
         <p>This cannot be undone.</p>
         <KeptTasks projectId={project.id} />
+        <p>
+          Notes and folders associated with it are kept, and no longer have a
+          project.
+        </p>
       </ConfirmDialog>
     </>
   );

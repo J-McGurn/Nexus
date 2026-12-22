@@ -116,7 +116,12 @@ public class OwnershipArchitectureTests
 
         // A request may name another record only through a property listed here. Each entry needs an application
         // check, a composite foreign key and cross-user tests.
-        string[] references = ["CreateTaskRequest.ProjectId", "UpdateTaskRequest.ProjectId"];
+        string[] references =
+        [
+            "CreateNoteFolderRequest.ParentFolderId", "CreateNoteRequest.FolderId", "CreateTaskRequest.ProjectId",
+            "MoveNoteFolderRequest.ParentFolderId", "MoveNoteRequest.FolderId", "ProjectAssociationRequest.ProjectId",
+            "UpdateTaskRequest.ProjectId",
+        ];
         var offenders = requests
             .SelectMany(request => request.GetProperties().Select(property => (Type: request.Name, property.Name)))
             .Where(p => p.Name.Contains("Owner", StringComparison.OrdinalIgnoreCase)

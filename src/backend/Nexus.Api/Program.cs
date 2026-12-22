@@ -2,10 +2,13 @@ using Nexus.Api;
 using Nexus.Api.Authentication;
 using Nexus.Api.Health;
 using Nexus.Api.Me;
+using Nexus.Api.Notes;
 using Nexus.Api.Preferences;
 using Nexus.Api.Projects;
 using Nexus.Api.RateLimiting;
 using Nexus.Api.Tasks;
+using Nexus.Application.Notes;
+using Nexus.Domain.Notes;
 using Nexus.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,6 +18,18 @@ builder.Services.AddNexusAuthentication(builder.Environment);
 builder.Services.AddNexusRateLimiting(builder.Configuration);
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
+builder.Services.AddOptions<NoteAttachmentOptions>()
+    .Bind(builder.Configuration.GetSection(NoteAttachmentOptions.SectionName))
+    .Validate(
+        options => options.MaxImageBytes is > 0 and <= 100 * 1024 * 1024
+            && options.MaxFileBytes is > 0 and <= 100 * 1024 * 1024
+            && options.AccountQuotaBytes > 0
+            && options.UnreferencedGraceHours is >= 1 and <= 24 * 365,
+        "Each attachment limit must be above 0 (at most 100 MB a file), and the grace period between 1 hour and a year.")
+    .ValidateOnStart();
+
+// A note's document is nested more deeply than the serialiser allows by default.
+builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.MaxDepth = NoteContentDocument.JsonMaxDepth + 8);
 
 var app = builder.Build();
 
@@ -43,6 +58,7 @@ api.MapAuthEndpoints(registrationEnabled);
 api.MapMeEndpoints().MapPreferencesEndpoints();
 api.MapProjectEndpoints();
 api.MapTaskEndpoints();
+api.MapNoteEndpoints();
 
 app.Run();
 

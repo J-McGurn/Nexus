@@ -16,7 +16,7 @@ public class ModuleMigrationTests
         [.. (await Sql.QueryAsync(sql)).Select(row => (string)row[0]!)];
 
     [Fact]
-    public async Task The_three_migrations_were_applied_in_order()
+    public async Task The_migrations_were_applied_in_order()
     {
         var applied = await ColumnAsync("""SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY "MigrationId" """);
 
@@ -24,6 +24,7 @@ public class ModuleMigrationTests
             [
                 "InitialIdentityAndPreferences", "AddProjects", "AddTasks", "AddTaskPriorityAndDueDate",
                 "AddWorkflowKeysAndHistory", "AddTaskCommentsAndStartDate", "AddProjectTargetDate",
+                "AddNotes", "AddNoteAttachments",
             ],
             applied.Select(id => id[(id.IndexOf('_') + 1)..]));
     }
@@ -135,6 +136,53 @@ public class ModuleMigrationTests
             Assert.Equal(0L, await scalar("""SELECT count(*) FROM "TaskHistory" """));
             Assert.Equal(0L, await scalar(
                 "SELECT count(*) FROM information_schema.columns WHERE table_name IN ('Tasks', 'Projects') AND column_name LIKE 'Key%' AND column_default IS NOT NULL"));
+        });
+    }
+
+    [Fact]
+    public async Task The_note_migrations_add_tables_only_and_reverse_with_data_in_place()
+    {
+        await WithScratchDatabaseAsync(async (migrator, scalar) =>
+        {
+            Task<object?> TableCountAsync() => scalar(
+                "SELECT count(*) FROM information_schema.tables WHERE table_name IN ('NoteFolders', 'Notes', 'NoteAttachments', 'NoteAttachmentContents')");
+            Task<object?> ProjectColumnsAsync() => scalar(
+                "SELECT string_agg(column_name || ':' || data_type, ',' ORDER BY column_name) FROM information_schema.columns WHERE table_name = 'Projects'");
+
+            await migrator.MigrateAsync("AddProjectTargetDate", Ct);
+            await scalar(
+                """
+                INSERT INTO "AspNetUsers" ("Id", "EmailConfirmed", "PhoneNumberConfirmed", "TwoFactorEnabled", "LockoutEnabled", "AccessFailedCount")
+                VALUES ('00000000-0000-0000-0000-000000000001', false, false, false, false, 0);
+                INSERT INTO "TaskKeySpaces" ("OwnerId", "Prefix", "LastNumber") VALUES ('00000000-0000-0000-0000-000000000001', 'WEB', 0);
+                INSERT INTO "Projects" ("Id", "OwnerId", "Name", "Status", "KeyPrefix", "CreatedUtc", "UpdatedUtc")
+                VALUES ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'Web', 'Active', 'WEB', now(), now());
+                """);
+            var before = await ProjectColumnsAsync();
+
+            await migrator.MigrateAsync(cancellationToken: Ct);
+            Assert.Equal(4L, await TableCountAsync());
+            Assert.Equal(before, await ProjectColumnsAsync());
+            await scalar(
+                """
+                INSERT INTO "NoteFolders" ("Id", "OwnerId", "Name", "Position", "ProjectMode", "ProjectId", "CreatedUtc", "UpdatedUtc")
+                VALUES ('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-000000000001', 'F', 0, 'Project', '00000000-0000-0000-0000-0000000000a1', now(), now());
+                INSERT INTO "Notes" ("Id", "OwnerId", "FolderId", "Title", "Content", "PlainText", "Position", "ProjectMode", "CreatedUtc", "UpdatedUtc")
+                VALUES ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000000f1', 'N', '{}', '', 0, 'Inherit', now(), now());
+                INSERT INTO "NoteAttachments" ("Id", "OwnerId", "NoteId", "FileName", "Kind", "ContentType", "SizeBytes", "CreatedUtc")
+                VALUES ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000000b1', 'a.pdf', 'File', 'application/pdf', 1, now());
+                INSERT INTO "NoteAttachmentContents" ("AttachmentId", "OwnerId", "Data")
+                VALUES ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-000000000001', '\\x01');
+                """);
+
+            await migrator.MigrateAsync("AddNotes", Ct);
+            Assert.Equal(2L, await TableCountAsync());
+            await migrator.MigrateAsync("AddProjectTargetDate", Ct);
+            Assert.Equal(0L, await TableCountAsync());
+            Assert.Equal(1L, await scalar("""SELECT count(*) FROM "Projects" """));
+
+            await migrator.MigrateAsync(cancellationToken: Ct);
+            Assert.Equal(4L, await TableCountAsync());
         });
     }
 

@@ -46,7 +46,7 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
 export interface RequestOptions<T> {
   /** Checks the untrusted JSON body and returns it typed. It must throw if the shape is wrong. */
   parse: (body: unknown) => T;
-  /** The request body. It is sent as JSON. */
+  /** The request body. It is sent as JSON, except a `FormData`, which is sent as multipart. */
   body?: unknown;
   signal?: AbortSignal;
   /** Set to false for a request whose 401 is its own result and not a sign that the session ended. */
@@ -120,13 +120,15 @@ async function send(
   signal: AbortSignal | undefined,
 ): Promise<Response> {
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  // The browser writes the content type of a form itself, with the boundary between its parts.
+  const form = body instanceof FormData ? body : null;
+  if (body !== undefined && !form) headers['Content-Type'] = 'application/json';
   try {
     if (unsafe) headers[antiforgeryHeaderName] = await getAntiforgeryToken();
     return await fetch(path, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
       signal,
     });
   } catch (cause) {

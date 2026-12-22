@@ -50,7 +50,7 @@ The proxy also applies to `npm run preview`, which serves the production build f
 | `npm run e2e` | Build the application, serve it, and run the Playwright tests in Chrome, with the API stubbed |
 | `npm run e2e:integration` | Run the Playwright journeys against the real API and an isolated database (see End-to-end tests) |
 
-Before opening a pull request, run `typecheck`, `lint`, `format:check`, `test` and `build`. Run `e2e` too when changing the shell, the design system, focus behaviour, or colours, and `e2e:integration` when changing authentication, the API client, the preferences, projects or tasks.
+Before opening a pull request, run `typecheck`, `lint`, `format:check`, `test` and `build`. Run `e2e` too when changing the shell, the design system, focus behaviour, or colours, and `e2e:integration` when changing authentication, the API client, the preferences, projects, tasks or notes.
 
 ## Structure
 
@@ -59,8 +59,8 @@ src/
 ├── main.tsx              entry point: StrictMode and BrowserRouter
 ├── app/                  route table, application shell, primary navigation and appearance dialog
 ├── pages/                one component per route
-├── features/             one folder per feature: auth, dashboard, preferences, projects, system-status, tasks
-├── shared/               dates, list parameters in the address, and the page announcement hook
+├── features/             one folder per feature: auth, dashboard, notes, preferences, projects, system-status, tasks
+├── shared/               dates, list parameters in the address, sign-out guards and the page announcement hook
 ├── shared/api/           typed HTTP client, antiforgery token, the loading hook, paging and parsing
 ├── shared/appearance/    theme and accent colour: provider, hook, browser storage and save queue
 ├── shared/ui/            design system components (see Design system below)
@@ -70,19 +70,19 @@ src/
 
 End-to-end tests are outside `src/`, in `e2e/`, with the Playwright configurations in `playwright.config.ts` and `playwright.integration.config.ts`.
 
-Routes are `/sign-in` and `/register` (open to everyone), and `/` (home), `/tasks`, `/tasks/:taskId`, `/projects`, `/projects/:projectId` and `*` (not found), which need a signed-in user. An anonymous visitor to a protected route is sent to `/sign-in`, with the page they asked for in `returnTo`, and is brought back to it after signing in. The shell provides a skip link, a header with the brand, a menu button, the Appearance button and the Account button, a primary navigation (`nav` named "Primary") and a `main` landmark.
+Routes are `/sign-in` and `/register` (open to everyone), and `/` (home), `/tasks`, `/tasks/:taskId`, `/notes`, `/notes/:noteId`, `/projects`, `/projects/:projectId` and `*` (not found), which need a signed-in user. An anonymous visitor to a protected route is sent to `/sign-in`, with the page they asked for in `returnTo`, and is brought back to it after signing in. The shell provides a skip link, a header with the brand, a menu button, the Appearance button and the Account button, a primary navigation (`nav` named "Primary") and a `main` landmark.
 
 ## Application shell
 
 On screens 48rem wide or more, the navigation is a sticky sidebar beside the content, under a sticky header. On narrower screens the sidebar is hidden and the header's Menu button (`aria-expanded`, `aria-controls`) opens it over the content. The menu closes on Escape, with focus returned to the Menu button, on any navigation (following a link, the brand link, or browser back and forward), on a click outside it, and when keyboard focus moves into the page content, which the open menu covers.
 
-After a client-side navigation to a different path, focus moves to the `main` landmark, so that assistive technology announces the new page and the next Tab press continues from there. Focus does not move on the first page load, and the skip link works as before.
+After a client-side navigation to a different path, focus moves to the `main` landmark, so that assistive technology announces the new page and the next Tab press continues from there. Notes counts as one page: choosing another note changes the address and leaves focus where it is. Focus does not move on the first page load, and the skip link works as before.
 
-Navigation items are listed in `app/navigation.ts`. An item with a `to` route is a link, and the current page is marked with `aria-current`. An item without one is shown as unavailable: it is muted, is not a link, cannot be focused, and is announced as "not yet available". Home, Tasks and Projects have routes. A module's entry is also current on the pages of its records. Notes and Calendar are not implemented.
+Navigation items are listed in `app/navigation.ts`. An item with a `to` route is a link, and the current page is marked with `aria-current`. An item without one is shown as unavailable: it is muted, is not a link, cannot be focused, and is announced as "not yet available". Home, Tasks, Notes and Projects have routes. A module's entry is also current on the pages of its records. Calendar is not implemented.
 
 ## Home page
 
-The home page (`features/dashboard`) shows a greeting for the local time of day (morning from 05:00, afternoon from 12:00, evening from 18:00) and today's date. Below it is a fixed grid of cards: the system status card, a link card for Tasks and for Projects, and a placeholder card for Notes and for Calendar. The grid is a plain list in code. The widget registry, per-user layout and rearranging are **Not yet implemented**.
+The home page (`features/dashboard`) shows a greeting for the local time of day (morning from 05:00, afternoon from 12:00, evening from 18:00) and today's date. Below it is a fixed grid of cards: the system status card, a link card for Tasks, Notes and Projects, and a placeholder card for Calendar. The grid is a plain list in code. The widget registry, per-user layout and rearranging are **Not yet implemented**.
 
 ## Accounts
 
@@ -145,6 +145,21 @@ The full task page is inside the application shell, with breadcrumbs above the t
 
 On the Tasks page, project pages and the task page, a confirmation of a change (a task created, saved or moved, a comment added, a project archived) goes to a visually hidden `role="status"` region, so it is announced but not shown: what changed is already on the page. A message is shown when the page gives no other sign, such as the link copied by Share, a problem, a card dropped on a column it cannot move to, or a new task that the filters or page leave out of the table. The Projects page shows its messages.
 
+### Notes
+
+The `notes` feature is loaded on demand, because the editor is the largest part of the application (the build reports that its chunk is over 500 kB). What it holds:
+
+| File | Responsibility |
+|---|---|
+| `NotesPage.tsx` | The two panels, tabs, dialogs and tree actions |
+| `treeModel.ts` | Pure functions over the tree: order, visible rows, drop and keyboard targets. No recursion |
+| `NoteTree.tsx` | The ARIA tree, its keys and drag and drop |
+| `noteSession.ts`, `sessionStore.ts` | One open note and its saving. Kept outside the components, so that leaving Notes loses nothing. Only the account in use saves |
+| `storage.ts` | Open tabs, open folders and unsaved drafts, keyed by account |
+| `editor/schema.ts` | The editor's schema, which is exactly what the server accepts, and what a paste is reduced to |
+
+A change to the editor's schema needs the matching change to the server's `NoteContentDocument`, or saves are refused. A save that the user starts no other way is triggered by the session: components call `session.edit` and `session.flush`, and never the save request themselves.
+
 ## Styling
 
 Plain CSS. `styles/tokens.css` defines semantic tokens for colour, spacing, typography, radius, motion, elevation and layout. Components use token names, not raw values.
@@ -202,7 +217,7 @@ Motion is limited to short colour transitions and the loading spinner, and both 
 
 ## Tests
 
-Vitest with jsdom and Testing Library. Test files sit beside the code they test (`*.test.ts` and `*.test.tsx`), and shared helpers are in `src/test/`. Tests replace `fetch` with `src/test/fakeApi.ts`, a fake API that keeps state like the real one (accounts, the session, preferences and antiforgery tokens bound to an identity) and records every request, so they need neither the backend nor the database. `src/test/renderApp.tsx` renders the whole application at a path.
+Vitest with jsdom and Testing Library. Test files sit beside the code they test (`*.test.ts` and `*.test.tsx`), and shared helpers are in `src/test/`. Tests replace `fetch` with `src/test/fakeApi.ts`, a fake API that keeps state like the real one (accounts, the session, preferences and antiforgery tokens bound to an identity, with `fakeModules.ts` for projects and tasks and `fakeNotes.ts` for notes) and records every request, so they need neither the backend nor the database. `src/test/renderApp.tsx` renders the whole application at a path.
 
 jsdom does not implement the modal methods of the `dialog` element, so `test/setup.ts` adds a minimal stand-in that tracks the open state and the `close` event. Focus handling and the inert page are browser behaviour that jsdom cannot show, so the end-to-end tests cover them.
 
@@ -216,6 +231,7 @@ Playwright tests in `e2e/` run in the installed Google Chrome, so no browser dow
 | `keyboard.spec.ts` | Tab and Shift+Tab order on a wide screen, unavailable modules skipped, the skip link (shown on focus, moves focus to the main content), visible focus rings, `aria-current`, and focus moving to the main content after navigation, including browser back. |
 | `mobile-navigation.spec.ts` | The narrow-screen menu: hidden by default, opening, toggling, Escape, backdrop, following links, browser back, tab order, closing when focus would enter the content, widening the screen, no sideways scrolling, and the dialog fitting the screen. |
 | `anonymous.spec.ts` | An anonymous visitor: the redirect to sign in with the page to return to, the Appearance control saving to the device and making no account request, the sign-in tab order and Enter, and an axe-core audit of the sign-in and registration pages, with and without errors, for every theme and accent. |
+| `notes.spec.ts` | The notes screen: saving and tabs across a reload, dragging, formatting and undo per tab, search, the keyboard and context menu, axe audits in both themes, and a 375px screen. |
 | `accessibility.spec.ts` | An axe-core audit, with colour contrast, of the home page loading, loaded and failed, the not-found page, the open dialog, and the open mobile menu, in the light and dark themes. The home page and dialog are also audited for each accent in both themes. |
 | `projects.spec.ts` | Creating by keyboard, editing, archiving and deleting, the project tabs, moving cards by button and by dragging, axe audits of every view in both themes, and a 375px screen. |
 | `tasks.spec.ts` | Creating, the full task view, moves and the workflow popup by keyboard, comments and activity, axe audits in both themes, and a 375px screen. |
@@ -239,6 +255,7 @@ Before the tests start, the migrations are applied to that database with the EF 
 | `journeys.spec.ts` | A new account registers and its appearance survives a reload and cleared browser storage. An existing account signs out and back in, gets its preferences back, shows the right account menu, and gets the same preferences on another device. Two users share one browser and never see each other's preferences, and each gets their own back. An anonymous visitor's choice is adopted by the new account. Registration and sign-in error messages. |
 | `projects.spec.ts`, `tasks.spec.ts` | Creating, editing, archiving, moving and deleting with persistence, a project's deletion keeping its tasks, edits from two tabs, paging, and two users who cannot see, change or link each other's records. |
 | `organisation.spec.ts` | One journey through a project's figures, sorting, the board, comments, activity and the workflow, and the default order across pages. |
+| `notes.spec.ts` | Folders, formatting, search and folder deletion; images, resizing, downloads and file removal; project inheritance and project deletion; conflicts between two windows; body size limits; and two users on one browser. |
 | `security.spec.ts` | Anonymous requests are refused. Unsafe requests without a valid antiforgery token fail, and a token is not valid after signing in or in another session. The cookies are `HttpOnly`, `SameSite=Strict` and persistent, and script cannot read them. The session survives a reload and a new tab. A request that another site starts (a link from `127.0.0.1` to `localhost`) carries no cookie. Signing out ends the session. An ended session sends the user to sign in and back to the page afterwards. An altered cookie is rejected. A server that cannot be reached leaves the page usable. Another user's preferences cannot be named or changed. |
 
 The server's own session limits (14 days sliding, 30 days absolute, and the security stamp) cannot be shown by moving a real clock, so the backend tests prove them with a clock that the test moves. An ended session is shown in the browser by removing its cookie.
@@ -254,7 +271,7 @@ A native modal dialog does not wrap focus. After its last control, focus passes 
 
 ## Packages
 
-All versions are pinned exactly in `package.json`, and the resolved tree is in `package-lock.json`. `axe-core` and `@playwright/test` are development dependencies used only by the tests. Upgrading a pinned version needs a decision first. Some pins are below the newest release for compatibility:
+All versions are pinned exactly in `package.json`, and the resolved tree is in `package-lock.json`. The editor uses the Tiptap packages (`@tiptap/core`, `react`, `pm`, `starter-kit`, `extension-link`, `extension-list`, `extension-table`, `extension-text-align`), and drag and drop uses `@dnd-kit/core`. All of these and what they bring with them are MIT licensed, except `tslib` (0BSD). No paid Tiptap extension or service is used. `axe-core` and `@playwright/test` are development dependencies used only by the tests. Upgrading a pinned version needs a decision first. Some pins are below the newest release for compatibility:
 
 - TypeScript is 6.0.x because `typescript-eslint` does not support TypeScript 7.
 - Accessibility lint rules come from `eslint-plugin-jsx-a11y-x`, a maintained fork of `eslint-plugin-jsx-a11y`, because the original does not support ESLint 10. Its rules are named `jsx-a11y-x/...`. It omits three rules that the original deprecated: `accessible-emoji`, `label-has-for` and `no-onchange`.

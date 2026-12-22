@@ -49,7 +49,7 @@ To add a migration after changing the model:
 dotnet ef migrations add <Name> --project src/backend/Nexus.Infrastructure --startup-project src/backend/Nexus.Api --output-dir Persistence/Migrations
 ```
 
-Review the generated migration before using it. A test fails if the model has changes that no migration contains. The API project carries `Microsoft.EntityFrameworkCore.Design` privately (`PrivateAssets="all"`), because the tool needs an executable startup project. The migrations are `InitialIdentityAndPreferences` (ASP.NET Core Identity's full store schema and `UserPreferences`), `AddProjects`, `AddTasks`, `AddTaskPriorityAndDueDate`, `AddWorkflowKeysAndHistory`, `AddTaskCommentsAndStartDate` and `AddProjectTargetDate`. `AddWorkflowKeysAndHistory` rewrites existing task statuses and priorities and assigns keys, and reverting it loses information, so take a backup first. The generated code of the project and task migrations lists an `xmin` column. That is expected: `xmin` is a system column that PostgreSQL gives every row, and the SQL that runs creates no column. After adding a migration, do not pass `--no-build` to `dotnet ef` until the project has been built again, because the tool would not see the new files. To try a migration without touching the development database, apply it to an empty database of your own, for example a second PostgreSQL container with its own volume and port.
+Review the generated migration before using it. A test fails if the model has changes that no migration contains. The API project carries `Microsoft.EntityFrameworkCore.Design` privately (`PrivateAssets="all"`), because the tool needs an executable startup project. The migrations are `InitialIdentityAndPreferences` (ASP.NET Core Identity's full store schema and `UserPreferences`), `AddProjects`, `AddTasks`, `AddTaskPriorityAndDueDate`, `AddWorkflowKeysAndHistory`, `AddTaskCommentsAndStartDate`, `AddProjectTargetDate`, `AddNotes` and `AddNoteAttachments`. `AddWorkflowKeysAndHistory` rewrites existing task statuses and priorities and assigns keys, and reverting it loses information, so take a backup first. The generated code of the project and task migrations lists an `xmin` column. That is expected: `xmin` is a system column that PostgreSQL gives every row, and the SQL that runs creates no column. After adding a migration, do not pass `--no-build` to `dotnet ef` until the project has been built again, because the tool would not see the new files. To try a migration without touching the development database, apply it to an empty database of your own, for example a second PostgreSQL container with its own volume and port.
 
 ## Accounts and local sign-in
 
@@ -63,9 +63,13 @@ Registration is enabled in the Development environment, which is what `dotnet ru
 | `Registration:Enabled` | `false`, and `true` in Development | Whether the registration endpoint exists |
 | `RateLimiting:SignIn:PermitLimit`, `RateLimiting:SignIn:Window` | `10`, `00:01:00` | Sign-in requests allowed per client IP address in each window |
 | `RateLimiting:Registration:PermitLimit`, `RateLimiting:Registration:Window` | `5`, `01:00:00` | Registration requests allowed per client IP address in each window |
+| `RateLimiting:Upload:PermitLimit`, `RateLimiting:Upload:Window` | `60`, `00:01:00` | Attachment uploads allowed per signed-in user in each window |
+| `Notes:Attachments:MaxImageBytes`, `Notes:Attachments:MaxFileBytes` | `10485760`, `26214400` | The largest image and the largest other file (at most 100 MB). The frontend states the default limits |
+| `Notes:Attachments:AccountQuotaBytes` | `1073741824` | All the attachments of one account together |
+| `Notes:Attachments:UnreferencedGraceHours` | `24` | How long a file that a note's text no longer refers to is kept (1 to 8760) |
 | `ForwardedHeaders:KnownProxies`, `ForwardedHeaders:KnownNetworks` | none | Addresses (and networks, as `10.0.0.0/8`) of reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are trusted. With neither set, the headers are ignored |
 
-A limit must be at least 1, and a window between one second and one day, or the API does not start. In an environment variable, nested names use a double underscore, for example `RateLimiting__SignIn__PermitLimit`.
+A rate limit must be at least 1, its window between one second and one day, and each attachment setting within its range, or the API does not start. In an environment variable, nested names use a double underscore, for example `RateLimiting__SignIn__PermitLimit`.
 
 Outside Development, the session and antiforgery cookies are `Secure`, and the API refuses to issue the antiforgery cookie on a request that is not HTTPS. A deployment behind a TLS-terminating proxy must list that proxy in `ForwardedHeaders`. Hosted deployment is **not yet implemented**.
 
@@ -106,9 +110,22 @@ The API listens on `http://localhost:5012` (see `Properties/launchSettings.json`
 | `PUT /api/v1/tasks/{id}/comments/{commentId}` | `{ "text", "version" }`. `200`, `400`, `404` or `409` |
 | `DELETE /api/v1/tasks/{id}/comments/{commentId}` | `204`, or `404` |
 | `DELETE /api/v1/tasks/{id}` | `204`, or `404` |
+| `GET /api/v1/notes/tree` | `{ "folders", "notes" }`, without content |
+| `POST /api/v1/note-folders` | `{ "name", "parentFolderId", "projectAssociation" }`. `201`. An association is `{ "mode": "inherit" \| "project" \| "none", "projectId" }`, and may be left out |
+| `PUT /api/v1/note-folders/{id}` | `{ "name", "projectAssociation", "version" }`. `200`, `400`, `404` or `409` |
+| `POST /api/v1/note-folders/{id}/move` | `{ "parentFolderId", "position" }`. `200`, `400`, `404` or `409`. No position means the end |
+| `GET /api/v1/note-folders/{id}/deletion-summary`, `DELETE /api/v1/note-folders/{id}` | `{ "folderCount", "noteCount", "attachmentCount", "attachmentBytes" }`, or `404` |
+| `POST /api/v1/notes` | `{ "title", "folderId", "projectAssociation" }`. `201` |
+| `GET /api/v1/notes/{id}` | The note with `content` and `attachments`. `200`, or `404` |
+| `PUT /api/v1/notes/{id}` | `{ "title", "content", "projectAssociation", "version" }`. `200`, `400`, `404`, `409` or `413` |
+| `POST /api/v1/notes/{id}/move` | `{ "folderId", "position" }`. `200`, `400`, `404` or `409` |
+| `DELETE /api/v1/notes/{id}` | `204`, or `404` |
+| `GET /api/v1/notes/search` | `?q=&page=&pageSize=`. Matches with folder path and snippet |
+| `POST /api/v1/notes/{id}/attachments` | `multipart/form-data` with one field `file`. `201`, `400`, `404`, `409`, `413` or `429` |
+| `GET`, `DELETE /api/v1/notes/{id}/attachments/{attachmentId}` | The file (`?download=true` saves an image), and its deletion (`204`). `404` when it is not the caller's or not that note's |
 | `GET /openapi/v1.json` | OpenAPI document. Served in the Development environment only |
 
-Failures are Problem Details. Some carry a `code`: `antiforgery_token_invalid` (`400`), `invalid_credentials` (`401`), `email_already_registered` (`409`), `concurrency_conflict` (`409`), `move_not_allowed` (`409`) and `rate_limited` (`429`, with `Retry-After`). The rules for paging, validation, search, due windows and versions are in the [technical architecture](../architecture/TECHNICAL-ARCHITECTURE.md) (section 8).
+Failures are Problem Details. Some carry a `code`: `antiforgery_token_invalid` (`400`), `invalid_credentials` (`401`), `email_already_registered` (`409`), `concurrency_conflict` (`409`), `move_not_allowed` (`409`), `attachment_missing` (`409`, a note refers to a file it does not hold), `attachment_quota_exceeded` (`409`), `file_too_large` (`413`) and `rate_limited` (`429`, with `Retry-After`). The rules for paging, validation, search, due windows and versions are in the [technical architecture](../architecture/TECHNICAL-ARCHITECTURE.md) (section 8).
 
 ## Logging
 

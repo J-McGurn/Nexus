@@ -54,6 +54,7 @@ describe('HomePage', () => {
     for (const [module, path] of [
       ['Tasks', '/tasks'],
       ['Projects', '/projects'],
+      ['Notes', '/notes'],
     ]) {
       const card = within(widgets).getByRole('region', { name: module });
       expect(
@@ -61,7 +62,7 @@ describe('HomePage', () => {
       ).toHaveAttribute('href', path);
       expect(within(card).queryByText(/not yet available/)).toBeNull();
     }
-    for (const module of ['Notes', 'Calendar']) {
+    for (const module of ['Calendar']) {
       const card = within(widgets).getByRole('region', { name: module });
       expect(
         within(card).getByText(`The ${module} module is not yet available.`),

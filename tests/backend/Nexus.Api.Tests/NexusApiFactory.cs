@@ -74,6 +74,7 @@ internal sealed class NexusApiFactory : WebApplicationFactory<Program>
         {
             builder.UseSetting("RateLimiting:SignIn:PermitLimit", "100000");
             builder.UseSetting("RateLimiting:Registration:PermitLimit", "100000");
+            builder.UseSetting("RateLimiting:Upload:PermitLimit", "100000");
         }
 
         foreach (var (key, value) in Settings)

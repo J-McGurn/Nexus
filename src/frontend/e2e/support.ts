@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { FakeModules } from '../src/test/fakeModules';
+import { FakeNotes } from '../src/test/fakeNotes';
 
 const axeSource = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
 
@@ -134,6 +135,33 @@ export async function stubModules(page: Page, fake = new FakeModules()) {
     });
   });
   return fake;
+}
+
+/**
+ * Stubs the session and the note routes with the stateful fake that the unit tests use. Uploads are not stubbed: the
+ * journeys with attachments run against the real API.
+ */
+export async function stubNotes(page: Page, modules = new FakeModules()) {
+  await stubModules(page, modules);
+  const notes = new FakeNotes(() => modules.projects);
+  await page.route(
+    /\/api\/v1\/(notes|note-folders)(\/|\?|$)/,
+    async (route) => {
+      const request = route.request();
+      const response = notes.handle(
+        stubbedUser.id,
+        request.method(),
+        new URL(request.url()),
+        (request.postDataJSON() ?? {}) as Record<string, unknown>,
+      );
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    },
+  );
+  return notes;
 }
 
 /** Whether the page can be scrolled sideways, which it never should be. */
