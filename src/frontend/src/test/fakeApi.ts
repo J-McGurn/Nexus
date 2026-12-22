@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { FakeModules } from './fakeModules';
 import { jsonResponse } from './responses';
 
 export interface FakeAccount {
@@ -64,6 +65,13 @@ export class FakeApi {
   health: HealthMode;
   preferencesDown: boolean;
   private tokenCount = 0;
+  /** Projects and tasks, kept per account. */
+  readonly modules = new FakeModules();
+  private interceptions: {
+    method: string;
+    path: RegExp;
+    respond: (request: RecordedRequest) => Promise<Response> | Response;
+  }[] = [];
   private readonly registrationEnabled: boolean;
 
   constructor(options: FakeApiOptions = {}) {
@@ -91,6 +99,38 @@ export class FakeApi {
     );
   }
 
+  /**
+   * Answers the next request that matches with something else. The path is matched with its query string.
+   * A thrown error is a network failure.
+   */
+  once(
+    method: string,
+    path: RegExp,
+    respond: (request: RecordedRequest) => Promise<Response> | Response,
+  ) {
+    this.interceptions.push({ method, path, respond });
+  }
+
+  /** Makes the next request that matches wait. The function it returns lets it through. */
+  holdOnce(method: string, path: RegExp): () => void {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.once(method, path, async (request) => {
+      await gate;
+      return this.handle(method, request.path, request.body, request.token);
+    });
+    return () => release();
+  }
+
+  /** The requests with a method whose path, with its query string, matches. */
+  matching(method: string, path: RegExp): RecordedRequest[] {
+    return this.requests.filter(
+      (request) => request.method === method && path.test(request.path),
+    );
+  }
+
   /** Ends the session on the server, as an expiry does. The browser finds out on its next request. */
   expireSession() {
     this.current = null;
@@ -105,12 +145,20 @@ export class FakeApi {
         typeof init?.body === 'string'
           ? (JSON.parse(init.body) as unknown)
           : undefined;
-      this.requests.push({
+      const request = {
         method,
         path,
         body,
         token: headers.get('X-XSRF-TOKEN'),
-      });
+      };
+      this.requests.push(request);
+      const index = this.interceptions.findIndex(
+        (entry) => entry.method === method && entry.path.test(path),
+      );
+      if (index >= 0) {
+        const [entry] = this.interceptions.splice(index, 1);
+        return entry!.respond(request);
+      }
       return this.handle(method, path, body, headers.get('X-XSRF-TOKEN'));
     },
   );
@@ -141,6 +189,11 @@ export class FakeApi {
     }
 
     const input = (body ?? {}) as Record<string, unknown>;
+    if (/^\/api\/v1\/(projects|tasks)(\/|\?|$)/.test(path)) {
+      if (!this.current) return problem(401, 'Unauthorized');
+      const url = new URL(path, 'http://fake.test');
+      return this.modules.handle(this.current.id, method, url, input);
+    }
     switch (`${method} ${path}`) {
       case 'GET /api/v1/me':
         return this.current

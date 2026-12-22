@@ -42,7 +42,7 @@ describe('HomePage', () => {
     await screen.findByText('The NEXUS API is healthy.');
   });
 
-  it('shows the system status and a placeholder card for each unavailable module', async () => {
+  it('shows the system status, a link card for each module and a placeholder for each unavailable one', async () => {
     renderHome();
 
     const widgets = screen.getByRole('list', { name: 'Dashboard widgets' });
@@ -51,7 +51,17 @@ describe('HomePage', () => {
     expect(
       within(widgets).getByRole('region', { name: 'System status' }),
     ).toBeInTheDocument();
-    for (const module of ['Tasks', 'Notes', 'Projects', 'Calendar']) {
+    for (const [module, path] of [
+      ['Tasks', '/tasks'],
+      ['Projects', '/projects'],
+    ]) {
+      const card = within(widgets).getByRole('region', { name: module });
+      expect(
+        within(card).getByRole('link', { name: `Open ${module}` }),
+      ).toHaveAttribute('href', path);
+      expect(within(card).queryByText(/not yet available/)).toBeNull();
+    }
+    for (const module of ['Notes', 'Calendar']) {
       const card = within(widgets).getByRole('region', { name: module });
       expect(
         within(card).getByText(`The ${module} module is not yet available.`),

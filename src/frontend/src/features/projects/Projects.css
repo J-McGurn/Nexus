@@ -1,0 +1,288 @@
+@import '../../shared/ui/Records.css';
+@import '../../shared/ui/ProgressBar.css';
+@import '../tasks/Tasks.css';
+
+.project-progress {
+  margin-top: var(--space-2);
+}
+
+.panel {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.panel h2 {
+  font-size: var(--font-size-heading-3);
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--space-3);
+  margin: var(--space-3) 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.kpi-title,
+.kpi-detail {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.kpi-value {
+  font-size: var(--font-size-heading-1);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-heading);
+}
+
+.kpi--alert .kpi-value {
+  color: var(--color-danger);
+}
+
+.kpi .progress-track {
+  display: block;
+}
+
+.kpi .progress-fill {
+  display: block;
+}
+
+.overview {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+}
+
+@media (max-width: 64rem) {
+  .overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.overview-side {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.stage-list {
+  margin: 0;
+}
+
+.stage-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+}
+
+.stage-list dd {
+  margin: 0;
+  font-weight: var(--font-weight-medium);
+}
+
+.undated-title {
+  margin-top: var(--space-3);
+  font-size: var(--font-size-heading-3);
+}
+
+.activity-preview,
+.undated {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-preview li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}
+
+/* The board: four columns, two on a narrower screen and one on a phone. */
+.board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-3);
+}
+
+@media (max-width: 80rem) {
+  .board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 36rem) {
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.column {
+  min-height: 8rem;
+  padding: var(--space-2);
+  border: 2px solid transparent;
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+}
+
+.column--over {
+  border-color: var(--color-accent);
+  border-style: dashed;
+}
+
+.column-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-2);
+}
+
+.column-head h2 {
+  margin: 0;
+  font-size: var(--font-size-heading-3);
+}
+
+.column-head .tab-count {
+  background: var(--color-surface);
+}
+
+.column-empty {
+  margin: 0;
+  padding: var(--space-2);
+}
+
+.cards {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card-task {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  cursor: grab;
+  overflow-wrap: anywhere;
+}
+
+.card-task .card-title {
+  margin: 0;
+  font-weight: var(--font-weight-medium);
+}
+
+.card-task .record-meta {
+  margin-bottom: var(--space-2);
+}
+
+/* Smaller controls, so that a card stays compact. */
+.card-task .moves {
+  gap: var(--space-1);
+}
+
+.card-task .moves .button {
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+.card-reason {
+  margin: 0 0 var(--space-2);
+  color: var(--color-danger);
+  font-size: var(--font-size-small);
+  white-space: pre-wrap;
+}
+
+/* The timeline scrolls inside itself on a narrow screen. */
+.timeline-scroll {
+  position: relative;
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.timeline-grid {
+  min-width: 40rem;
+  padding: 0 var(--space-3);
+}
+
+.timeline-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline-row {
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  align-items: center;
+  min-height: var(--control-height);
+  border-bottom: 1px solid var(--color-surface-muted);
+}
+
+.timeline-label {
+  overflow: hidden;
+  padding-right: var(--space-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-track {
+  position: relative;
+  align-self: stretch;
+  min-height: var(--control-height);
+}
+
+.timeline-head .timeline-track {
+  min-height: 1.75rem;
+}
+
+.timeline-tick {
+  position: absolute;
+  top: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.timeline-bar {
+  position: absolute;
+  top: 0.75rem;
+  height: 1rem;
+  min-width: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+}
+
+.timeline-bar--done {
+  background: var(--color-success);
+}
+
+.timeline-bar--late {
+  background: var(--color-danger);
+}
+
+.timeline-today {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--color-text);
+  opacity: 0.6;
+}

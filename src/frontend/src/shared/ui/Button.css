@@ -32,8 +32,19 @@
   background: var(--color-surface-muted);
 }
 
-/* A disabled control is not operable, so it is exempt from contrast requirements, but it stays legible. */
-.button:disabled {
+/* The destructive action of a confirmation. */
+.button--danger,
+.button--danger:hover {
+  background: var(--color-danger);
+  color: var(--color-surface);
+}
+
+/*
+ * A disabled control is not operable, so it is exempt from contrast requirements, but it stays legible.
+ * aria-disabled is used where the control must keep the focus.
+ */
+.button:disabled,
+.button[aria-disabled='true'] {
   border-color: var(--color-border);
   background: var(--color-surface-muted);
   color: var(--color-text-muted);

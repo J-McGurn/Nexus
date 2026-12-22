@@ -1,0 +1,284 @@
+@import '../../shared/ui/Records.css';
+
+.task-key {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-small);
+}
+
+/* Priority: the number carries the meaning. 1 and 2 are emphasised, 4 and 5 are muted. */
+.priority {
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.priority--1 {
+  color: var(--color-danger);
+}
+
+.priority--2 {
+  color: var(--color-warning);
+}
+
+.priority--4,
+.priority--5 {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-normal);
+}
+
+.due--overdue {
+  color: var(--color-danger);
+  font-weight: var(--font-weight-medium);
+}
+
+.date-field {
+  margin-bottom: var(--space-3);
+}
+
+.date-field .field {
+  margin-bottom: var(--space-1);
+}
+
+.moves {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.moves-more {
+  position: relative;
+}
+
+.moves-menu {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  gap: var(--space-1);
+  min-width: 10rem;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  list-style: none;
+}
+
+.moves-menu[hidden] {
+  display: none;
+}
+
+.moves-menu .button {
+  justify-content: flex-start;
+  width: 100%;
+  border-color: transparent;
+}
+
+/* The task in full view. Its columns use the whole width beside the sidebar. */
+.app-main:has(> .task-layout) {
+  max-width: none;
+  padding: 0;
+}
+
+.breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  font-size: var(--font-size-small);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.breadcrumbs li + li::before {
+  content: '/';
+  margin-right: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.task-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24rem;
+  gap: var(--space-5);
+  max-width: 90rem;
+  margin: 0 auto;
+  padding: var(--space-4);
+}
+
+/* The sidebar takes 15rem of the width. */
+@media (max-width: 73rem) {
+  .task-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.task-layout h1 {
+  overflow-wrap: anywhere;
+}
+
+.task-aside {
+  align-self: start;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.task-aside h2 {
+  margin-top: 0;
+  font-size: var(--font-size-heading-3);
+}
+
+/* The status, and everything that changes it, in one box. */
+.task-status {
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.task-status-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.task-status p {
+  margin: 0;
+}
+
+.task-status .badge {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-base);
+}
+
+.workflow-link {
+  min-height: var(--control-height);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Next, Previous and More share one row. */
+.task-status .moves {
+  flex-wrap: nowrap;
+  align-items: stretch;
+  margin-top: var(--space-2);
+}
+
+.task-status .moves > .button {
+  flex: 1 1 auto;
+}
+
+.task-status .moves > .button,
+.task-status .moves-more > .button {
+  padding-inline: var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+.task-status .moves-more {
+  display: flex;
+}
+
+/* More is at the box's right edge, so its menu opens leftwards. */
+.task-status .moves-menu {
+  top: 100%;
+  right: 0;
+}
+
+.task-section {
+  margin-top: var(--space-5);
+}
+
+.feed {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feed > li {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+
+.feed p {
+  margin: 0;
+}
+
+.feed-meta {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.feed-text {
+  white-space: pre-wrap;
+}
+
+.feed del {
+  color: var(--color-text-muted);
+}
+
+.feed ins {
+  text-decoration: none;
+}
+
+.comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.workflow-diagram {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.workflow-diagram rect {
+  fill: var(--color-surface);
+  stroke: var(--color-border);
+  stroke-width: 1.5;
+}
+
+.workflow-diagram .side {
+  stroke-dasharray: 4 3;
+}
+
+.workflow-diagram text {
+  fill: var(--color-text);
+  font-size: 13px;
+}
+
+.workflow-diagram .name {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.workflow-diagram .forward {
+  fill: none;
+  stroke: var(--color-text);
+  stroke-width: 2;
+}
+
+.workflow-diagram .back {
+  fill: none;
+  stroke: var(--color-text-muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 5;
+}
+
+.workflow-diagram marker path {
+  fill: var(--color-text);
+}

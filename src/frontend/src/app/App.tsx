@@ -5,9 +5,14 @@ import { RegisterPage } from '../features/auth/RegisterPage';
 import { RequireAuth } from '../features/auth/RequireAuth';
 import { SignInPage } from '../features/auth/SignInPage';
 import { AccountAppearanceProvider } from '../features/preferences/AccountAppearanceProvider';
+import { ProjectDetailPage } from '../features/projects/ProjectDetailPage';
+import { ProjectsPage } from '../features/projects/ProjectsPage';
+import { TaskPage } from '../features/tasks/TaskPage';
+import { TasksPage } from '../features/tasks/TasksPage';
 import { HomePage } from '../pages/HomePage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { AppShell } from './AppShell';
+import { FocusOnNavigation } from './FocusOnNavigation';
 
 export function App() {
   return (
@@ -21,10 +26,18 @@ export function App() {
           <Route element={<RequireAuth />}>
             <Route element={<AppShell />}>
               <Route index element={<HomePage />} />
+              <Route path="tasks" element={<TasksPage />} />
+              <Route path="tasks/:taskId" element={<TaskPage />} />
+              <Route path="projects" element={<ProjectsPage />} />
+              <Route
+                path="projects/:projectId"
+                element={<ProjectDetailPage />}
+              />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Route>
         </Routes>
+        <FocusOnNavigation />
       </AccountAppearanceProvider>
     </AuthProvider>
   );

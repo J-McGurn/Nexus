@@ -98,6 +98,10 @@ const textPairs: [string, string][] = [
   ['--color-success', '--color-surface'],
   ['--color-danger', '--color-background'],
   ['--color-danger', '--color-surface'],
+  // Priority 2.
+  ['--color-warning', '--color-surface'],
+  // The label of the destructive button.
+  ['--color-surface', '--color-danger'],
 ];
 
 /** Pairs that must reach at least 3:1 (WCAG 1.4.11, control boundaries, focus indicators and icons). */
@@ -109,6 +113,8 @@ const graphicPairs: [string, string][] = [
   ['--color-focus', '--color-surface-muted'],
   ['--color-accent', '--color-background'],
   ['--color-accent', '--color-surface'],
+  // The fill of a progress bar against its track.
+  ['--color-accent', '--color-surface-muted'],
 ];
 
 describe('design token contrast', () => {

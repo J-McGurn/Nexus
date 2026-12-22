@@ -1,0 +1,22 @@
+.progress {
+  max-width: 24rem;
+}
+
+.progress-track {
+  height: 0.625rem;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-muted);
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--color-accent);
+}
+
+.progress-text {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}

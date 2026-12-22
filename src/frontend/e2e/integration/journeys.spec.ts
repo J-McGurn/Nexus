@@ -147,11 +147,10 @@ test('Journey 3: two users on one browser never see each other’s preferences',
   await test.step('user B registers and starts from the defaults, not from A', async () => {
     await register(page, userB);
     await expectAppearance(page, 'system', 'blue');
-    expect(await serverPreferences(page)).toEqual({
-      theme: 'system',
-      accent: 'blue',
-      isSaved: true,
-    });
+    // The page shows these values before the account has them, so wait for the save to arrive.
+    await expect
+      .poll(() => serverPreferences(page))
+      .toEqual({ theme: 'system', accent: 'blue', isSaved: true });
   });
 
   await test.step('user B saves different preferences and signs out', async () => {

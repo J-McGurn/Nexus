@@ -1,0 +1,17 @@
+.form-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  color: var(--color-danger);
+  font-weight: var(--font-weight-medium);
+}
+
+.form-alert .icon {
+  flex: none;
+  margin-top: 0.125rem;
+}
+
+.form-alert p {
+  margin: 0 0 var(--space-2);
+}

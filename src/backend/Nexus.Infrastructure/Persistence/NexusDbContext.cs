@@ -6,6 +6,8 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Nexus.Application.Ownership;
 using Nexus.Domain.Ownership;
 using Nexus.Domain.Preferences;
+using Nexus.Domain.Projects;
+using Nexus.Domain.Tasks;
 using Nexus.Infrastructure.Identity;
 
 namespace Nexus.Infrastructure.Persistence;
@@ -20,6 +22,16 @@ public sealed class NexusDbContext(DbContextOptions<NexusDbContext> options, ICu
     : IdentityDbContext<NexusUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<UserPreferences> UserPreferences => Set<UserPreferences>();
+
+    public DbSet<Project> Projects => Set<Project>();
+
+    public DbSet<TaskItem> Tasks => Set<TaskItem>();
+
+    public DbSet<TaskKeySpace> TaskKeySpaces => Set<TaskKeySpace>();
+
+    public DbSet<TaskHistoryEntry> TaskHistory => Set<TaskHistoryEntry>();
+
+    public DbSet<TaskComment> TaskComments => Set<TaskComment>();
 
     // Read by the query filter for every query this context instance runs. It is null when there is no
     // authenticated user, and then no owned row matches, so anonymous and background contexts see nothing.
@@ -36,6 +48,9 @@ public sealed class NexusDbContext(DbContextOptions<NexusDbContext> options, ICu
             entity.Property(p => p.Accent).HasConversion<string>().HasMaxLength(16).IsRequired();
             entity.Property(p => p.UpdatedUtc).IsRequired();
         });
+
+        // Each module maps its own entities. They must be in the model before the ownership convention below runs.
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(NexusDbContext).Assembly);
 
         // The convention is generic. It applies to every owned entity in the model, product or test-only.
         foreach (var entityType in modelBuilder.Model.GetEntityTypes().ToList())
@@ -96,6 +111,11 @@ public sealed class NexusDbContext(DbContextOptions<NexusDbContext> options, ICu
             if (entry.State is EntityState.Unchanged or EntityState.Detached)
             {
                 continue;
+            }
+
+            if (entry.Entity is IAppendOnly && entry.State is EntityState.Modified or EntityState.Deleted)
+            {
+                throw new InvalidOperationException("A record that is only ever added cannot be changed or deleted.");
             }
 
             var userId = currentUser.GetRequiredUserId();

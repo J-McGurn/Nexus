@@ -49,7 +49,7 @@ To add a migration after changing the model:
 dotnet ef migrations add <Name> --project src/backend/Nexus.Infrastructure --startup-project src/backend/Nexus.Api --output-dir Persistence/Migrations
 ```
 
-Review the generated migration before using it. A test fails if the model has changes that no migration contains. The API project carries `Microsoft.EntityFrameworkCore.Design` privately (`PrivateAssets="all"`), because the tool needs an executable startup project. The first migration, `InitialIdentityAndPreferences`, creates ASP.NET Core Identity's full store schema and the `UserPreferences` table. To try a migration without touching the development database, apply it to an empty database of your own, for example a second PostgreSQL container with its own volume and port.
+Review the generated migration before using it. A test fails if the model has changes that no migration contains. The API project carries `Microsoft.EntityFrameworkCore.Design` privately (`PrivateAssets="all"`), because the tool needs an executable startup project. The migrations are `InitialIdentityAndPreferences` (ASP.NET Core Identity's full store schema and `UserPreferences`), `AddProjects`, `AddTasks`, `AddTaskPriorityAndDueDate`, `AddWorkflowKeysAndHistory`, `AddTaskCommentsAndStartDate` and `AddProjectTargetDate`. `AddWorkflowKeysAndHistory` rewrites existing task statuses and priorities and assigns keys, and reverting it loses information, so take a backup first. The generated code of the project and task migrations lists an `xmin` column. That is expected: `xmin` is a system column that PostgreSQL gives every row, and the SQL that runs creates no column. After adding a migration, do not pass `--no-build` to `dotnet ef` until the project has been built again, because the tool would not see the new files. To try a migration without touching the development database, apply it to an empty database of your own, for example a second PostgreSQL container with its own volume and port.
 
 ## Accounts and local sign-in
 
@@ -87,9 +87,28 @@ The API listens on `http://localhost:5012` (see `Properties/launchSettings.json`
 | `GET /api/v1/me` | The signed-in user: `{ "id", "email" }`. `401` when there is no session |
 | `GET /api/v1/me/preferences` | `{ "theme", "accent", "isSaved" }`. The defaults, with `isSaved: false`, when nothing is saved |
 | `PUT /api/v1/me/preferences` | `{ "theme": "system" \| "light" \| "dark", "accent": "blue" \| "teal" \| "violet" \| "rose" }`. `400` for any other value |
+| `GET /api/v1/projects` | `?status=active\|archived\|all&q=&sort=name\|created\|updated&direction=asc\|desc&page=&pageSize=`. A page of the signed-in user's projects, each with its `progress` |
+| `POST /api/v1/projects` | `{ "name", "description", "keyPrefix", "targetDate" }`. `201`. Without a prefix one is chosen |
+| `GET /api/v1/projects/key-suggestion?name=` | `{ "prefix" }` |
+| `GET /api/v1/projects/{id}` | `?today=YYYY-MM-DD` adds the key figures. `200`, or `404` |
+| `GET /api/v1/projects/{id}/activity` | `?page=&pageSize=`. The changes to the project's tasks |
+| `PUT /api/v1/projects/{id}` | The fields of `POST` and `"version"`. `200`, `400`, `404` or `409` |
+| `POST /api/v1/projects/{id}/archive`, `/unarchive` | `200`, or `404`. No body is needed |
+| `DELETE /api/v1/projects/{id}` | `204`, `404`, or `409` if a task was linked while it was being deleted. Its tasks are kept |
+| `GET /api/v1/tasks` | `?status=open\|all\|<names>&projectId=<id>\|none&priority=1..5&due=overdue\|today\|upcoming\|attention\|none&today=YYYY-MM-DD&q=&sort=key\|title\|status\|priority\|dueDate\|project\|created&direction=asc\|desc&page=&pageSize=` |
+| `POST /api/v1/tasks` | `{ "title", "description", "projectId", "priority", "startDate", "dueDate" }`. `201` |
+| `GET /api/v1/tasks/{id}` | `200`, or `404` |
+| `PUT /api/v1/tasks/{id}` | The fields of `POST` and `"version"`. `200`, `400`, `404` or `409` |
+| `POST /api/v1/tasks/{id}/moves` | `{ "move", "reason" }`. `200`, `400`, `404` or `409` `move_not_allowed` |
+| `GET /api/v1/tasks/{id}/history`, `/feed` | `?page=&pageSize=`. Newest first |
+| `GET /api/v1/tasks/{id}/comments` | `?page=&pageSize=`. Newest first |
+| `POST /api/v1/tasks/{id}/comments` | `{ "text" }`. `201` |
+| `PUT /api/v1/tasks/{id}/comments/{commentId}` | `{ "text", "version" }`. `200`, `400`, `404` or `409` |
+| `DELETE /api/v1/tasks/{id}/comments/{commentId}` | `204`, or `404` |
+| `DELETE /api/v1/tasks/{id}` | `204`, or `404` |
 | `GET /openapi/v1.json` | OpenAPI document. Served in the Development environment only |
 
-Failures are Problem Details. Some carry a `code`: `antiforgery_token_invalid` (`400`), `invalid_credentials` (`401`), `email_already_registered` (`409`) and `rate_limited` (`429`, with `Retry-After`).
+Failures are Problem Details. Some carry a `code`: `antiforgery_token_invalid` (`400`), `invalid_credentials` (`401`), `email_already_registered` (`409`), `concurrency_conflict` (`409`), `move_not_allowed` (`409`) and `rate_limited` (`429`, with `Retry-After`). The rules for paging, validation, search, due windows and versions are in the [technical architecture](../architecture/TECHNICAL-ARCHITECTURE.md) (section 8).
 
 ## Logging
 
@@ -141,7 +160,7 @@ When `GET /api/v1/health` cannot reach the database, the response is a generic `
 dotnet test --solution src/backend/Nexus.slnx
 ```
 
-Tests that use the database need the container running and the `nexus_test` database present. They fail with an explanatory message if `ConnectionStrings:NexusTest` is not set. Before the first test that uses the database, the test project applies the application's migrations to `nexus_test` (never `EnsureCreated`), then creates the one table that belongs to the test-only entity. The tests make their own users with unique addresses and clean nothing up, so they can run repeatedly and in parallel.
+Tests that use the database need the container running and the `nexus_test` database present. They fail with an explanatory message if `ConnectionStrings:NexusTest` is not set. Before the first test that uses the database, the test project applies the application's migrations to `nexus_test` (never `EnsureCreated`), then creates the one table that belongs to the test-only entity. The tests make their own users with unique addresses and clean nothing up, so they can run repeatedly and in parallel. One migration test creates a database whose name starts with `nexus_test_migrations_`, on the same server, and drops it again, so the test user needs permission to create databases. The local container's user has it.
 
 The test host (`NexusApiFactory`) gives each test class its own application with a clock the test can move forward, a client with its own cookie jar (`TestClient`), a way to choose the client IP address, and test-only endpoints under `/api/v1` for the test-only owned entity. These exist only in the test project: nothing in the application's model, migrations or routes is there for the tests.
 

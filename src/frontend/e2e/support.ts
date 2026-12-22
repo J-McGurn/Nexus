@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { expect, type Locator, type Page } from '@playwright/test';
+import { FakeModules } from '../src/test/fakeModules';
 
 const axeSource = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
 
@@ -110,6 +111,38 @@ export async function stubHealth(page: Page, mode: HealthMode = 'healthy') {
       }),
     });
   });
+}
+
+/**
+ * Stubs the session, the health endpoint and the project and task routes. The routes are the same stateful fake
+ * that the unit tests use, so what a test creates is there when the page asks again, also after a reload.
+ */
+export async function stubModules(page: Page, fake = new FakeModules()) {
+  await stubHealth(page);
+  await page.route(/\/api\/v1\/(projects|tasks)(\/|\?|$)/, async (route) => {
+    const request = route.request();
+    const response = fake.handle(
+      stubbedUser.id,
+      request.method(),
+      new URL(request.url()),
+      (request.postDataJSON() ?? {}) as Record<string, unknown>,
+    );
+    await route.fulfill({
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: await response.text(),
+    });
+  });
+  return fake;
+}
+
+/** Whether the page can be scrolled sideways, which it never should be. */
+export async function scrollsSideways(page: Page): Promise<boolean> {
+  return page.evaluate(
+    () =>
+      document.documentElement.scrollWidth >
+      document.documentElement.clientWidth,
+  );
 }
 
 /** Saves an appearance before the page loads, as if the user had chosen it on an earlier visit. */
