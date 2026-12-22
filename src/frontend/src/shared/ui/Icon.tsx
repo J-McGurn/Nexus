@@ -9,6 +9,7 @@ const paths = {
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   status: 'M3 12h4l3-7 4 14 3-7h4',
   menu: 'M4 6h16M4 12h16M4 18h16',
+  chevronDown: 'M6 9l6 6 6-6',
   close: 'M6 6l12 12M18 6 6 18',
   appearance:
     'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',

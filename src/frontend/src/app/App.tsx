@@ -24,11 +24,10 @@ export function App() {
             <Route path="register" element={<RegisterPage />} />
           </Route>
           <Route element={<RequireAuth />}>
-            {/* One task fills the screen, outside the app's header and navigation. */}
-            <Route path="tasks/:taskId" element={<TaskPage />} />
             <Route element={<AppShell />}>
               <Route index element={<HomePage />} />
               <Route path="tasks" element={<TasksPage />} />
+              <Route path="tasks/:taskId" element={<TaskPage />} />
               <Route path="projects" element={<ProjectsPage />} />
               <Route
                 path="projects/:projectId"

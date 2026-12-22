@@ -74,15 +74,10 @@
   border-color: transparent;
 }
 
-/* The full-screen task. */
-.task-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
+/* The task in full view. Its columns use the whole width beside the sidebar. */
+.app-main:has(> .task-layout) {
+  max-width: none;
+  padding: 0;
 }
 
 .breadcrumbs {
@@ -90,8 +85,9 @@
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-2);
   min-width: 0;
-  margin: 0;
+  margin: 0 0 var(--space-3);
   padding: 0;
+  font-size: var(--font-size-small);
   list-style: none;
   overflow-wrap: anywhere;
 }
@@ -102,28 +98,17 @@
   color: var(--color-text-muted);
 }
 
-.task-close {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: var(--control-height);
-  height: var(--control-height);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  color: var(--color-text);
-}
-
 .task-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 20rem;
+  grid-template-columns: minmax(0, 1fr) 24rem;
   gap: var(--space-5);
   max-width: 90rem;
   margin: 0 auto;
   padding: var(--space-4);
 }
 
-@media (max-width: 58rem) {
+/* The sidebar takes 15rem of the width. */
+@media (max-width: 73rem) {
   .task-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -142,7 +127,69 @@
 }
 
 .task-aside h2 {
+  margin-top: 0;
   font-size: var(--font-size-heading-3);
+}
+
+/* The status, and everything that changes it, in one box. */
+.task-status {
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.task-status-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.task-status p {
+  margin: 0;
+}
+
+.task-status .badge {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-base);
+}
+
+.workflow-link {
+  min-height: var(--control-height);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Next, Previous and More share one row. */
+.task-status .moves {
+  flex-wrap: nowrap;
+  align-items: stretch;
+  margin-top: var(--space-2);
+}
+
+.task-status .moves > .button {
+  flex: 1 1 auto;
+}
+
+.task-status .moves > .button,
+.task-status .moves-more > .button {
+  padding-inline: var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+.task-status .moves-more {
+  display: flex;
+}
+
+/* More is at the box's right edge, so its menu opens leftwards. */
+.task-status .moves-menu {
+  top: 100%;
+  right: 0;
 }
 
 .task-section {

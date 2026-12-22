@@ -344,7 +344,7 @@ describe('the tasks page', () => {
   });
 });
 
-describe('the full-screen task', () => {
+describe('the full task view', () => {
   function withTask() {
     const api = setUp();
     const project = api.modules.addProject(me, { name: 'Website' });
@@ -362,23 +362,25 @@ describe('the full-screen task', () => {
   const press = (user: ReturnType<typeof userEvent.setup>, name: string) =>
     user.click(within(moves()).getByRole('button', { name }));
 
-  it('has its own bar with breadcrumbs and a close control, and no app navigation', async () => {
+  it('has breadcrumbs above the title, beside the app navigation', async () => {
     const { project, task } = withTask();
     renderApp(`/tasks/${task.id}`);
 
     await heading('Map URLs');
     expect(
-      screen.queryByRole('navigation', { name: 'Primary' }),
-    ).not.toBeInTheDocument();
+      screen.getByRole('navigation', { name: 'Primary' }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('main')).toHaveLength(1);
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect(
       within(crumbs)
         .getAllByRole('listitem')
         .map((item) => item.textContent),
     ).toEqual(['Website', 'Tasks', 'WEB-1']);
-    expect(
-      screen.getByRole('link', { name: 'Close and return to the task list' }),
-    ).toHaveAttribute('href', `/projects/${project.id}?tab=tasks`);
+    expect(within(crumbs).getByRole('link', { name: 'Tasks' })).toHaveAttribute(
+      'href',
+      `/projects/${project.id}?tab=tasks`,
+    );
     expect(
       within(screen.getByRole('group', { name: 'Task actions' }))
         .getAllByRole('button')
@@ -389,7 +391,7 @@ describe('the full-screen task', () => {
     await expectNoAccessibilityViolations();
   });
 
-  it('returns to the list it was opened from', async () => {
+  it('returns to the list it was opened from after deleting', async () => {
     const user = userEvent.setup();
     const api = setUp();
     api.modules.addTask(me, { title: 'Here', status: 'done' });
@@ -398,9 +400,8 @@ describe('the full-screen task', () => {
     await user.click(await screen.findByRole('link', { name: 'Here' }));
     await heading('Here');
     expect(screen.getByRole('main')).toHaveFocus();
-    await user.click(
-      screen.getByRole('link', { name: 'Close and return to the task list' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'Delete task' }));
 
     await heading('Tasks');
     expect(location()).toBe('/tasks?status=done');

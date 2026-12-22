@@ -109,8 +109,8 @@ export function ProjectBoard({
     // Only a move the server offered. Anything else leaves the card where it was.
     const move = task.moves.find((candidate) => candidate.to === column);
     if (!move) {
-      setProblem(null);
-      setAnnouncement(
+      setAnnouncement('');
+      setProblem(
         `${task.key} cannot be moved from ${statusLabels[task.status]} to ${statusLabels[column]}.`,
       );
       return;
@@ -144,7 +144,7 @@ export function ProjectBoard({
 
   return (
     <>
-      <p role="status" className="announcement muted">
+      <p role="status" className="visually-hidden">
         {announcement}
       </p>
       {problem && <FormAlert>{problem}</FormAlert>}

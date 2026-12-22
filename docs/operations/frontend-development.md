@@ -139,7 +139,7 @@ The project page's tabs (`?tab=`) are Overview, Board, Tasks and Timeline. The T
 
 A task's status changes only through `MoveControls` or by dragging a card on the board. Both use the `moves` that came with the task, and neither decides for itself what is allowed. Dragging is a shortcut: every move is also on a button.
 
-The full-screen task page is outside the application shell. `app/FocusOnNavigation.tsx` moves focus to the new page's `main` after any navigation.
+The full task page is inside the application shell, with breadcrumbs above the task's title. `app/FocusOnNavigation.tsx` moves focus to the new page's `main` after any navigation.
 
 ## Styling
 
@@ -213,7 +213,7 @@ Playwright tests in `e2e/` run in the installed Google Chrome, so no browser dow
 | `anonymous.spec.ts` | An anonymous visitor: the redirect to sign in with the page to return to, the Appearance control saving to the device and making no account request, the sign-in tab order and Enter, and an axe-core audit of the sign-in and registration pages, with and without errors, for every theme and accent. |
 | `accessibility.spec.ts` | An axe-core audit, with colour contrast, of the home page loading, loaded and failed, the not-found page, the open dialog, and the open mobile menu, in the light and dark themes. The home page and dialog are also audited for each accent in both themes. |
 | `projects.spec.ts` | Creating by keyboard, editing, archiving and deleting, the project tabs, moving cards by button and by dragging, axe audits of every view in both themes, and a 375px screen. |
-| `tasks.spec.ts` | Creating, the full-screen task, moves and the workflow popup by keyboard, comments and activity, axe audits in both themes, and a 375px screen. |
+| `tasks.spec.ts` | Creating, the full task view, moves and the workflow popup by keyboard, comments and activity, axe audits in both themes, and a 375px screen. |
 | `task-organisation.spec.ts` | Sorting by headings, filtering, searching and paging, keyboard operation, and the local date either side of midnight in two time zones. |
 
 ### End-to-end tests against the real API

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '../../shared/ui/Button';
+import { Icon } from '../../shared/ui/Icon';
 import { moveTask, type AllowedMove, type Task } from './api';
 import { MoveDialog } from './MoveDialog';
 import {
@@ -117,6 +118,7 @@ export function MoveControls({ task, onMoved, onProblem }: MoveControlsProps) {
             onKeyDown={closeOnEscape}
           >
             More
+            <Icon name="chevronDown" />
           </Button>
           <ul id={menuId} className="moves-menu" hidden={!open}>
             {more.map((move) => (

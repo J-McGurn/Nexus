@@ -168,7 +168,7 @@ function ProjectView({
         </Button>
         <Button onClick={() => setAdding(true)}>Add task</Button>
       </div>
-      <p role="status" className="announcement muted">
+      <p role="status" className="visually-hidden">
         {announcement}
       </p>
       {problem && <FormAlert>{problem}</FormAlert>}

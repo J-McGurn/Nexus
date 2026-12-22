@@ -81,7 +81,7 @@ test('a project is read, sorted, moved through, discussed and left again', async
   await expect(column(page, 'In progress')).toContainText('Pick tokens');
   await expect(figures(page)).toContainText('0 of 3 tasks done');
 
-  // Open a task full screen, edit a comment, read its activity and view its workflow.
+  // Open a task in full view, edit a comment, read its activity and view its workflow.
   await column(page, 'In progress')
     .getByRole('link', { name: /Sign off copy/ })
     .click();
@@ -108,9 +108,7 @@ test('a project is read, sorted, moved through, discussed and left again', async
   ).toBeVisible();
   await page.keyboard.press('Escape');
 
-  await page
-    .getByRole('link', { name: 'Close and return to the task list' })
-    .click();
+  await page.goBack();
   await expect(page).toHaveURL(
     new RegExp(`/projects/${project.id}\\?tab=board`),
   );

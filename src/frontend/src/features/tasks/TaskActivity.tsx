@@ -111,7 +111,7 @@ function Entries({
 
   return (
     <div ref={list} tabIndex={-1} className="results">
-      <p role="status" className="announcement muted">
+      <p role="status" className="visually-hidden">
         {announcement}
       </p>
       {view !== 'activity' && (

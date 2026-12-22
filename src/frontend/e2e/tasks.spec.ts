@@ -39,8 +39,8 @@ test('creates a task, moves it through the workflow by keyboard and deletes it',
   await table(page).getByRole('link', { name: 'Map URLs' }).click();
   await expect(heading(page, 'Map URLs')).toBeVisible();
   await expect(page.getByRole('main')).toBeFocused();
-  // The task has the whole screen.
-  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeHidden();
+  // The sidebar stays beside the task.
+  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
 
   const next = moves(page, 'WEB-1').getByRole('button', {
     name: 'Next: In progress',

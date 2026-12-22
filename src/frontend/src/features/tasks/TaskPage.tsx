@@ -5,7 +5,6 @@ import { formatDate, formatDateTime } from '../../shared/dates';
 import { Button } from '../../shared/ui/Button';
 import { ConfirmDialog } from '../../shared/ui/ConfirmDialog';
 import { FormAlert } from '../../shared/ui/FormAlert';
-import { Icon } from '../../shared/ui/Icon';
 import { LoadingState } from '../../shared/ui/LoadingState';
 import { useAnnouncement } from '../../shared/useAnnouncement';
 import { deleteTask, getTask, type Task } from './api';
@@ -17,7 +16,7 @@ import { priorityName } from './taskText';
 import { WorkflowDialog } from './WorkflowDialog';
 import './Tasks.css';
 
-/** A task on the whole screen, with its own bar and no app navigation. */
+/** A task in full view, beside the app navigation. */
 export function TaskPage() {
   const { taskId = '' } = useParams();
   // Keyed, so that nothing of one task's page carries over to another's.
@@ -46,79 +45,40 @@ function TaskScreen({ taskId }: { taskId: string }) {
   const task = state.kind === 'success' ? state.value : undefined;
   const back = useReturnPath(task);
 
+  if (task) {
+    return <TaskView task={task} back={back} onChanged={resource.refresh} />;
+  }
+
   return (
-    <>
-      <a className="skip-link" href="#main">
-        Skip to main content
-      </a>
-      <header className="task-bar">
-        <nav aria-label="Breadcrumb">
-          <ol className="breadcrumbs">
-            {task?.projectId && (
-              <li>
-                <Link to={`/projects/${task.projectId}`}>
-                  {task.projectName}
-                </Link>
-              </li>
-            )}
-            <li>
-              <Link
-                to={
-                  task?.projectId
-                    ? `/projects/${task.projectId}?tab=tasks`
-                    : '/tasks'
-                }
-              >
-                Tasks
-              </Link>
-            </li>
-            {task && <li aria-current="page">{task.key}</li>}
-          </ol>
-        </nav>
-        <Link
-          className="task-close"
-          to={back}
-          aria-label="Close and return to the task list"
-        >
-          <Icon name="close" />
-        </Link>
-      </header>
-      <main id="main" tabIndex={-1}>
-        {task ? (
-          <TaskView task={task} back={back} onChanged={resource.refresh} />
+    <div className="task-layout">
+      <div>
+        {state.kind === 'error' && state.status === 404 ? (
+          <>
+            <title>Task not found · NEXUS</title>
+            <h1>Task not found</h1>
+            <p>The task does not exist, or it has been deleted.</p>
+            <p>
+              <Link to="/tasks">Back to tasks</Link>
+            </p>
+          </>
         ) : (
-          <div className="task-layout">
-            <div>
-              {state.kind === 'error' && state.status === 404 ? (
-                <>
-                  <title>Task not found · NEXUS</title>
-                  <h1>Task not found</h1>
-                  <p>The task does not exist, or it has been deleted.</p>
-                  <p>
-                    <Link to="/tasks">Back to tasks</Link>
-                  </p>
-                </>
-              ) : (
-                <>
-                  <title>Task · NEXUS</title>
-                  <h1>Task</h1>
-                  {state.kind === 'error' ? (
-                    <FormAlert>
-                      <p>{state.message}</p>
-                      <Button variant="quiet" onClick={resource.reload}>
-                        Try again
-                      </Button>
-                    </FormAlert>
-                  ) : (
-                    <LoadingState label="Loading the task…" />
-                  )}
-                </>
-              )}
-            </div>
-          </div>
+          <>
+            <title>Task · NEXUS</title>
+            <h1>Task</h1>
+            {state.kind === 'error' ? (
+              <FormAlert>
+                <p>{state.message}</p>
+                <Button variant="quiet" onClick={resource.reload}>
+                  Try again
+                </Button>
+              </FormAlert>
+            ) : (
+              <LoadingState label="Loading the task…" />
+            )}
+          </>
         )}
-      </main>
-    </>
+      </div>
+    </div>
   );
 }
 
@@ -133,6 +93,8 @@ function TaskView({
 }) {
   const navigate = useNavigate();
   const [announcement, announce] = useAnnouncement();
+  // Sharing changes nothing on the page, so its result is the one message that is shown.
+  const [shared, setShared] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -144,9 +106,9 @@ function TaskView({
     const link = `${window.location.origin}/tasks/${task.id}`;
     try {
       await navigator.clipboard.writeText(link);
-      announce('Link copied.');
+      setShared('Link copied.');
     } catch {
-      announce(`Copy this link: ${link}`);
+      setShared(`Copy this link: ${link}`);
     }
   }
 
@@ -168,7 +130,29 @@ function TaskView({
     <div className="task-layout">
       <title>{`${task.key} ${task.title} · NEXUS`}</title>
       <div>
-        <p className="task-key">{task.key} · Task</p>
+        <nav aria-label="Breadcrumb">
+          <ol className="breadcrumbs">
+            {task.projectId && (
+              <li>
+                <Link to={`/projects/${task.projectId}`}>
+                  {task.projectName}
+                </Link>
+              </li>
+            )}
+            <li>
+              <Link
+                to={
+                  task.projectId
+                    ? `/projects/${task.projectId}?tab=tasks`
+                    : '/tasks'
+                }
+              >
+                Tasks
+              </Link>
+            </li>
+            <li aria-current="page">{task.key}</li>
+          </ol>
+        </nav>
         <h1>{task.title}</h1>
         <div className="actions" role="group" aria-label="Task actions">
           <Button variant="quiet" onClick={() => setEditing(true)}>
@@ -181,8 +165,12 @@ function TaskView({
             Delete
           </Button>
         </div>
-        <p role="status" className="announcement muted">
+        {/* What a change did is already on the page, so it is only spoken. */}
+        <p role="status" className="visually-hidden">
           {announcement}
+        </p>
+        <p role="status" className="announcement muted">
+          {shared}
         </p>
         {problem && <FormAlert>{problem}</FormAlert>}
         <section className="task-section" aria-labelledby="description-title">
@@ -194,36 +182,42 @@ function TaskView({
         <TaskActivity taskId={task.id} changed={task.updatedUtc} />
       </div>
 
-      <section className="task-aside" aria-label="Details">
-        <h2>Status</h2>
-        <p>
-          <TaskStatusBadge status={task.status} />
-        </p>
-        {task.statusReason && (
-          <p className="feed-text">Reason: {task.statusReason}</p>
-        )}
-        <MoveControls
-          task={task}
-          onMoved={(_, message) => {
-            setProblem(null);
-            announce(message);
-            onChanged();
-          }}
-          onProblem={(message) => {
-            announce('');
-            setProblem(message);
-            onChanged();
-          }}
-        />
-        <p>
-          <Button
-            variant="quiet"
-            aria-haspopup="dialog"
-            onClick={() => setShowWorkflow(true)}
-          >
-            View workflow
-          </Button>
-        </p>
+      <section className="task-aside" aria-labelledby="details-title">
+        <h2 id="details-title">Key details</h2>
+        <div className="task-status">
+          <div className="task-status-top">
+            <p>
+              <span className="visually-hidden">Status: </span>
+              <TaskStatusBadge status={task.status} />
+            </p>
+            <button
+              type="button"
+              className="workflow-link"
+              aria-haspopup="dialog"
+              onClick={() => setShowWorkflow(true)}
+            >
+              View workflow
+            </button>
+          </div>
+          {task.statusReason && (
+            <p className="feed-text">Reason: {task.statusReason}</p>
+          )}
+          <MoveControls
+            task={task}
+            onMoved={(_, message) => {
+              setProblem(null);
+              setShared('');
+              announce(message);
+              onChanged();
+            }}
+            onProblem={(message) => {
+              announce('');
+              setShared('');
+              setProblem(message);
+              onChanged();
+            }}
+          />
+        </div>
         <dl className="detail-list">
           <dt>Priority</dt>
           <dd className={`priority priority--${task.priority}`}>
@@ -263,6 +257,7 @@ function TaskView({
         onConflict={onChanged}
         onSaved={() => {
           setEditing(false);
+          setShared('');
           announce('Task saved.');
           onChanged();
         }}
