@@ -22,7 +22,7 @@ This document describes the agreed technical architecture of NEXUS. Where a capa
 | API | REST with OpenAPI | Routes versioned under `/api/v1/` |
 | Backend tests | xUnit | Domain, application and API tests |
 | Frontend tests | Vitest with Testing Library | Component and feature tests |
-| End-to-end tests | Playwright | Critical user journeys (see section 14) |
+| End-to-end tests | Playwright | Critical user journeys (see section 15) |
 | Source control | Git and GitHub | Pull-request workflow |
 
 Backend package versions are pinned centrally in `Directory.Packages.props`. Frontend package versions are pinned exactly in `src/frontend/package.json`, with `package-lock.json` committed.
@@ -42,7 +42,7 @@ Microservices, message brokers and container orchestration are not used.
 | `Nexus.Domain` | Entities, value objects and business rules |
 | `Nexus.Infrastructure` | EF Core, ASP.NET Core Identity stores, database access and implementations of Application interfaces |
 
-Dependencies point inward. `Nexus.Domain` does not depend on ASP.NET Core, EF Core or provider SDKs. `Nexus.Api` references `Nexus.Infrastructure` only to register its services at startup. `Nexus.Domain` holds the ownership marker (`IOwnedByUser`) and the preferences, project and task entities with their rules. `Nexus.Application` holds the current-user abstraction (`ICurrentUser`), the password and email rules, the shared result, paging and validation types, and the interfaces, models and rules for registration, preferences, projects and tasks. `Nexus.Infrastructure` holds the ASP.NET Core Identity user, the database context, entity mappings and migrations, and the implementations of those interfaces. `Nexus.Api` holds the endpoints, the session cookie, antiforgery and rate limiting, and the implementation of `ICurrentUser` from the validated claims of the request.
+Dependencies point inward. `Nexus.Domain` does not depend on ASP.NET Core, EF Core or provider SDKs. `Nexus.Api` references `Nexus.Infrastructure` only to register its services at startup. `Nexus.Domain` holds the ownership marker (`IOwnedByUser`) and the preferences, project, task and note entities with their rules. `Nexus.Application` holds the current-user abstraction (`ICurrentUser`), the password and email rules, the shared result, paging and validation types, and the interfaces, models and rules for registration, preferences, projects, tasks and notes. `Nexus.Infrastructure` holds the ASP.NET Core Identity user, the database context, entity mappings and migrations, and the implementations of those interfaces. `Nexus.Api` holds the endpoints, the session cookie, antiforgery and rate limiting, and the implementation of `ICurrentUser` from the validated claims of the request.
 
 ## 4. Repository layout
 
@@ -78,7 +78,7 @@ Module status:
 |---|---|
 | Identity and user preferences | Implemented: registration, sign-in, sign-out, the current user, ownership conventions and account-backed appearance preferences (section 6) |
 | Tasks | Implemented: create, view, edit and delete, a five-status workflow, priority 1 to 5, start and due dates, optional project, issue keys, comments, change history, search, sorting and paging. Recurring tasks, subtasks, tags and assignees are **not yet implemented** |
-| Notes | Not yet implemented |
+| Notes | Implemented: nested folders and notes in one order, moving and deleting, rich text with images and file attachments, automatic saving, search, tabs and project association (section 10). Links between notes and tasks, export and sharing are **not yet implemented** |
 | Projects | Implemented: create, view, edit, archive, unarchive and delete, key prefix, target date, name search, sorting, paging, key figures, and overview, board, task and timeline views. Milestones are **not yet implemented** |
 | Calendar | Not yet implemented |
 | Dashboard configuration | Not yet implemented |
@@ -129,8 +129,8 @@ Modules are added to the codebase as they are implemented.
 - The filter reads `ICurrentUser`, which has no value for an anonymous or background context, so such a context reads no owned rows.
 - The server generates the identifier of every owned record. A create request has no identifier, owner or user property, and one that a client sends anyway is not read. An update names its record through the route only. `OwnerId` is taken only from the authenticated user, through `ICurrentUser`. The one-row-per-user preferences record is keyed by its owner.
 - A record that belongs to another user is indistinguishable from one that does not exist: the answer is `404`, never `403`. `403` is for a policy failure.
-- Guards: a test fails if an `IOwnedByUser` entity has no query filter, no single-column foreign key to the user or a changeable owner; if `IgnoreQueryFilters` appears anywhere in the source (the allow-list is empty); if raw SQL is used outside the migrations and the health check; if a request type has an identifier, owner or user property other than the listed references (`ProjectId` on the two task requests); or if any code but `HttpContextCurrentUser` reads claims to find the user.
-- Cross-user behaviour is tested through the API and at the data layer, with projects and tasks and with a test-only owned entity that exists only in the test project.
+- Guards: a test fails if an `IOwnedByUser` entity has no query filter, no single-column foreign key to the user or a changeable owner; if `IgnoreQueryFilters` appears anywhere in the source (the allow-list is empty); if raw SQL is used outside the migrations and the health check; if a request type has an identifier, owner or user property other than the listed references (`ProjectId` on the two task requests and on a project association, `ParentFolderId` on the two folder requests, and `FolderId` on the two note requests); or if any code but `HttpContextCurrentUser` reads claims to find the user.
+- Cross-user behaviour is tested through the API and at the data layer, with projects, tasks, notes and attachments and with a test-only owned entity that exists only in the test project.
 
 ### Relationships between owned records
 
@@ -139,7 +139,9 @@ A query filter does not stop one record from referring to another user's record,
 - **In the database.** `Tasks (OwnerId, ProjectId)` is a foreign key to `Projects (OwnerId, Id)`, which has a unique constraint for that purpose. A task can only name a project with the same owner. A task without a project is not checked. The key is `ON DELETE RESTRICT`, so a project that still has tasks cannot be deleted.
 - **In the application.** The task service checks that a named project is the caller's. A project that does not exist and another user's project give the same `400` on `projectId`, so nothing is revealed. Filtering the task list by such a project returns an empty page.
 
-**Deleting a project keeps its tasks.** The project service opens a transaction, asks the Tasks module to unlink them (`ITaskService.UnlinkFromProjectAsync`, on the same context) and deletes the project. If either step fails, nothing changes. If a task is linked to the project between the two steps, the database refuses the delete and the answer is `409`.
+Notes use the same protection: a folder's parent, a note's folder, an attachment's note and the project of a folder or note are all foreign keys that include the owner, and the Notes service checks that each reference in a request is the caller's.
+
+**Deleting a project keeps its tasks, notes and folders.** The project service opens a transaction, asks the Tasks module to unlink the tasks (`ITaskService.UnlinkFromProjectAsync`) and the Notes module to clear the associations (`INoteService.ClearProjectAssociationsAsync`), both on the same context, and deletes the project. If any step fails, nothing changes. If something is linked to the project meanwhile, the database refuses the delete and the answer is `409`.
 
 ### Current user
 
@@ -163,8 +165,10 @@ A query filter does not stop one record from referring to another user's record,
 | `AddWorkflowKeysAndHistory` | The five statuses (`smallint`, 0 to 4) with `StatusBeforeBlock` and `StatusReason`, priority 1 to 5 with default 3, `Projects.KeyPrefix`, `Tasks.KeyPrefix` and `KeyNumber`, the `TaskKeySpaces` counters and the `TaskHistory` table. It maps existing statuses and priorities, gives existing projects a prefix and numbers existing tasks in the order they were created |
 | `AddTaskCommentsAndStartDate` | `TaskComments` and `Tasks.StartDate` (`date`, never after the due date) |
 | `AddProjectTargetDate` | `Projects.TargetDate` (`date`, optional) |
+| `AddNotes` | `NoteFolders` (parent, name, position, project state) and `Notes` (folder, title, `jsonb` content, plain text, position, project state), with composite foreign keys that cascade from a folder to its contents and restrict the deletion of a referenced project |
+| `AddNoteAttachments` | `NoteAttachments` (note, file name, kind, content type, size, unreferenced instant) and `NoteAttachmentContents` (`bytea`), both removed with their note |
 
-- The concurrency token of projects, tasks and comments is PostgreSQL's `xmin` system column. The migration code lists it, and no physical column is created.
+- The concurrency token of projects, tasks, comments, folders and notes is PostgreSQL's `xmin` system column. The migration code lists it, and no physical column is created.
 - `TaskHistory` and `TaskComments` refer to their task with a composite foreign key `(OwnerId, TaskId)`, so neither can belong to another owner's task, and both are removed with it.
 - Project progress, status counts and key figures are calculated from the tasks when a project is read, and are never stored. A page of projects takes one grouped query for all their counts.
 - Foreign keys, unique constraints, indexes and delete behaviour are defined deliberately for each entity.
@@ -202,12 +206,19 @@ A query filter does not stop one record from referring to another user's record,
 | `GET /api/v1/tasks/{id}/history`, `.../feed` | A task's changes, and its changes and comments together |
 | `GET`, `POST /api/v1/tasks/{id}/comments`, `PUT`, `DELETE .../comments/{commentId}` | A task's comments |
 | `GET /api/v1/projects/{id}/activity` | The changes to a project's tasks |
+| `GET /api/v1/notes/tree` | Every folder and note, with positions, versions and project association, and no content |
+| `POST /api/v1/note-folders`, `PUT /api/v1/note-folders/{id}` | Create a folder, and replace its name and project state |
+| `POST /api/v1/note-folders/{id}/move`, `POST /api/v1/notes/{id}/move` | Move an item to a parent and position |
+| `GET /api/v1/note-folders/{id}/deletion-summary`, `DELETE /api/v1/note-folders/{id}` | Count and delete a folder with everything inside it |
+| `POST /api/v1/notes`, `GET`, `PUT`, `DELETE /api/v1/notes/{id}` | Create, read, save and delete a note |
+| `GET /api/v1/notes/search` | Notes whose title or text holds the search text |
+| `POST /api/v1/notes/{id}/attachments`, `GET`, `DELETE .../attachments/{attachmentId}` | Upload, read and delete a file |
 
 - Every request whose method is not `GET`, `HEAD`, `OPTIONS` or `TRACE` needs an antiforgery token (section 6).
 
 ### Module conventions
 
-The project and task endpoints follow these, and later modules use the same shared types.
+The project, task and note endpoints follow these, and later modules use the same shared types.
 
 - **Results.** A service returns `ServiceResult<T>` or `ServiceResult`, mapped to HTTP in `ServiceResultHttp`: `200` or `201` with a `Location`, `204`, `404`, `400` validation Problem Details, or `409` with the code `concurrency_conflict`.
 - **Ownership.** Every endpoint needs authentication, and no request names a user. Identifiers are generated by the server, and properties of a request body that are not editable are not read.
@@ -234,12 +245,13 @@ The project and task endpoints follow these, and later modules use the same shar
 
 Implemented so far:
 
-- Routing with React Router: the home page (`/`), tasks (`/tasks`, `/tasks/:taskId`), projects (`/projects`, `/projects/:projectId`), the sign-in page (`/sign-in`), the registration page (`/register`) and a not-found page. All but sign-in and registration are protected routes and need a signed-in user. A single task (`/tasks/:taskId`) shows breadcrumbs above its title. All protected pages share an application shell with a skip link, a header, a primary navigation and a `main` landmark. The navigation lists Home, Tasks, Notes, Projects and Calendar. Home, Tasks and Projects are links; Notes and Calendar are shown as unavailable, are not focusable and are announced as not yet available. On narrow screens the navigation is a menu opened from the header.
-- The `tasks` and `projects` features hold their API clients, pages and dialogs. The project page shows its key figures above Overview, Board, Tasks and Timeline tabs, with the tab in the address. Task lists are tables built from column definitions (`DataTable`), sorted by their headings. List filters, search, sort and page are kept in the address, so that reload, links and the back button work. Dialogs link server and client validation to fields, and on a `409` offer to load the latest version without discarding what was typed until the user chooses. Destructive actions are confirmed.
+- Routing with React Router: the home page (`/`), tasks (`/tasks`, `/tasks/:taskId`), notes (`/notes`, `/notes/:noteId`), projects (`/projects`, `/projects/:projectId`), the sign-in page (`/sign-in`), the registration page (`/register`) and a not-found page. All but sign-in and registration are protected routes and need a signed-in user. A single task (`/tasks/:taskId`) shows breadcrumbs above its title. All protected pages share an application shell with a skip link, a header, a primary navigation and a `main` landmark. The navigation lists Home, Tasks, Notes, Projects and Calendar. All but Calendar are links; Calendar is shown as unavailable, is not focusable and is announced as not yet available. On narrow screens the navigation is a menu opened from the header.
+- The `tasks` and `projects` features hold their API clients, pages and dialogs. The project page shows its key figures above Overview, Board, Tasks, Notes and Timeline tabs, with the tab in the address. Task lists are tables built from column definitions (`DataTable`), sorted by their headings. List filters, search, sort and page are kept in the address, so that reload, links and the back button work. Dialogs link server and client validation to fields, and on a `409` offer to load the latest version without discarding what was typed until the user chooses. Destructive actions are confirmed.
 - Data is loaded with `shared/api/useApiResource.ts`, a hook keyed by what it loads. Loading is derived from whether the stored answer belongs to the current key, `useEffectEvent` reads the load function, a superseded request is aborted, and `refresh` reloads while keeping the content on screen. There is no cache and no data-fetching or state library.
-- The service layer is `shared/api/http.ts`. It accepts only relative `/api/` paths, checks each response body with a parse function, and reports failures, including Problem Details responses (with their `code` and field errors), as `ApiError`. It supports `GET`, `POST`, `PUT` and `DELETE`; attaches the antiforgery token (`shared/api/antiforgery.ts`) to unsafe requests; repeats a rejected request once with a new token; and tells one registered handler when a request that needed a session gets `401`.
+- The service layer is `shared/api/http.ts`. It accepts only relative `/api/` paths, checks each response body with a parse function, and reports failures, including Problem Details responses (with their `code` and field errors), as `ApiError`. It supports `GET`, `POST`, `PUT` and `DELETE`, with a JSON or multipart body; attaches the antiforgery token (`shared/api/antiforgery.ts`) to unsafe requests; repeats a rejected request once with a new token; and tells one registered handler when a request that needed a session gets `401`.
+- The `notes` feature is one screen with two panels: the tree of folders and notes with its search, and the open notes with their tabs. On narrow screens the tree is a drawer. It follows the ARIA tree pattern, with keyboard equivalents for every drag, which uses `@dnd-kit/core`. Up to 12 notes are open at once, each with its own editor and undo history while the page is shown. The open tabs and open folders are kept per account in browser storage, as identifiers only, and are removed on sign-out. The page, with the editor, is loaded when Notes is first opened.
 - The `system-status` feature calls `GET /api/v1/health` and shows loading, success and error states.
-- The `dashboard` feature provides the home page: a greeting for the time of day, today's date, and a fixed grid of cards holding the system status card, a link card for Tasks and for Projects, and a placeholder card for Notes and for Calendar. See section 10 for what is not yet implemented.
+- The `dashboard` feature provides the home page: a greeting for the time of day, today's date, and a fixed grid of cards holding the system status card, a link card for Tasks, Notes and Projects, and a placeholder card for Calendar. See section 11 for what is not yet implemented.
 - Due dates are handled as `YYYY-MM-DD` text (`shared/dates.ts`). Today is taken from the device's local date for every request that needs it, and a date is never converted through a local instant, so it cannot shift by a day.
 - Styling is plain CSS with semantic design tokens (`src/styles/tokens.css`). Each colour is declared once for the light and dark schemes, which follow the operating system setting unless the user chooses one. The accent colour is a group of tokens with four presets. The colour pairs meet WCAG AA contrast in both schemes for every accent, and a test enforces it. The theme and accent are chosen in the Appearance dialog. An anonymous visitor's choice is saved in the browser on that device. A signed-in user's choice is saved with their account.
 - The design system is a set of shared components in `src/shared/ui/` with plain CSS beside each: `Button`, `Card`, `Icon`, the form controls `TextField`, `TextArea`, `SelectField`, `Checkbox` and `RadioGroup`, `Dialog` (the native `dialog` element), `ConfirmDialog`, `FormAlert`, `SearchForm`, `Pagination`, `StatusBadge`, `ProgressBar`, `EmptyState` and `LoadingState`.
@@ -251,7 +263,49 @@ Implemented so far:
 
 See [Frontend development](../operations/frontend-development.md).
 
-## 10. Dashboard architecture
+## 10. Notes
+
+The decisions are recorded in [ADR-0005](../adr/0005-notes-content-tree-and-project-association.md) and [ADR-0006](../adr/0006-note-attachment-storage.md).
+
+### Tree
+
+- A folder or note has a parent folder or is at the root, and a position among the folders and notes that share that parent. New items go to the end. Nothing is sorted by name or kind, names and titles need not be unique, and depth is unlimited.
+- A move names a parent and, optionally, a position among the parent's other items. A folder cannot go into itself or a folder inside it. Only the moved item's last-modified instant changes; renumbering its new neighbours is not a change to them.
+- Creating inside a folder, moving and deleting a folder run in serializable transactions and are retried when they lose a race.
+
+### Content
+
+- The stored document may hold paragraphs, headings of levels 1 to 3, bulleted, numbered and task lists, tables of at most 10 columns and 50 rows without merged cells, images, attachment blocks and line breaks, with bold, italic, underline, strikethrough, a text size from a fixed list (12 to 48 pixels) and links (`http`, `https` and `mailto` only). Paragraphs and headings are aligned left, centre or right. An image has a width of 10 to 100 percent.
+- A document is at most 1 MB of JSON, 30 levels deep and 20,000 nodes. An image or attachment block names an attachment of the same note. Anything else is refused. In the editor, a paste or drop that would take a table past its limits is left out, and the user is told.
+- Titles are 1 to 200 characters and folder names 1 to 120, after trimming.
+
+### Project association
+
+- The API gives each folder and note its state (`inherit`, `project`, `none`) and the effective project, its source (`explicit`, `inherited`, `none`) and the folder it is inherited from. The client shows these and computes none of them.
+- A move never changes a state. Its answer says how many of the moved items now have a different effective project. Archived projects can be chosen.
+
+### Search
+
+- `q` matches part of a title or of the text, ignoring case, with `%`, `_` and `\` taken literally, across every folder. Folder names, file names and file contents are not searched. It is not accent-insensitive.
+- Each result has its folder path and a plain-text snippet around the first match. Results are ordered by title and paged; the page shows the first 200.
+
+### Saving
+
+- There is no Save button. A change is saved 1.5 seconds after the last one, and no later than 10 seconds after the first unsaved one, and at once on switching notes or tabs, leaving the title, leaving Notes, or the window losing focus.
+- One save for a note is in flight at a time. A failure is retried after 2, 5, 15 and then every 30 seconds. While a change is unsaved, a copy is kept in the browser, and a copy that differs from the server is offered for restore when the note is opened. If the title or content changed on the server after the copy was written, restoring it asks the same question as a newer version does; a move or renumbering alone does not.
+- A save that meets a newer version reads the note again. If only its position or project changed, the save is sent over the new version. If the title or content changed, nothing is written until the user chooses to reload, keeping their text to copy from, or to replace the other version.
+- Closing a tab saves first, and a tab that cannot be saved stays open. Signing out saves first, and asks before leaving anything unsaved.
+- Only the signed-in account saves. When a session ends, the open notes are held until that account signs in again.
+- Deleting a note or folder also removes any copy of its notes kept in the browser.
+
+### Attachments
+
+- Images are placed in the text. Other files appear in the text as blocks with their name, type and size. A collapsible list at the foot of the note shows every file, including any that the text no longer refers to.
+- Removing a file asks first, and deletes its bytes. A file that an edit drops from the text is deleted after 24 hours, when its owner next saves or uploads.
+- Upload bodies and the save request are limited to the sizes above before they are read.
+- The quota is checked and the file stored in one serializable transaction, so that uploads sent together cannot exceed it between them.
+
+## 11. Dashboard architecture
 
 The home page shows a fixed grid of cards (see section 9). Task and project widgets, the widget registry, saved layouts and rearranging are **Not yet implemented**. The agreed design is:
 
@@ -260,7 +314,7 @@ The home page shows a fixed grid of cards (see section 9). Task and project widg
 - Constrained grid placement with supported size variants. Keyboard and non-drag alternatives are provided for rearranging widgets.
 - Semantic design tokens for surfaces, text, borders, spacing, typography and accent colours, with light and dark themes. Users choose theme and accent preferences, not CSS.
 
-## 11. Calendar and time model
+## 12. Calendar and time model
 
 **Not yet implemented.** Task start and due dates and project target dates are stored, and appear in no calendar. A project's timeline shows its own tasks only. Calendar handling must account for:
 
@@ -269,7 +323,7 @@ The home page shows a fixed grid of cards (see section 9). Task and project widg
 - Stable event identifiers.
 - Distinguishing native events from task deadlines and other derived items, without duplicating records.
 
-## 12. Integrations and AI
+## 13. Integrations and AI
 
 No external integrations and no AI features are implemented.
 
@@ -281,7 +335,7 @@ Constraints that apply when they are introduced:
 - AI components are confined to data the current user is authorised to access. A model never receives unrestricted database or SQL access.
 - Model output is treated as untrusted input, validated on the server, and consequential changes require user confirmation.
 
-## 13. Development environment
+## 14. Development environment
 
 - **Database:** PostgreSQL runs in a Docker container through Docker Compose. Docker Desktop is required.
 - **Backend and frontend:** run natively on Windows. The frontend needs Node.js 22.18 or later.
@@ -290,20 +344,21 @@ Constraints that apply when they are introduced:
 
 Setup steps are in the [README](../../README.md). Backend and frontend setup, run and test commands are in [Backend development](../operations/backend-development.md) and [Frontend development](../operations/frontend-development.md).
 
-## 14. Testing
+## 15. Testing
 
-- Backend tests run against a separate local PostgreSQL test database. Testcontainers is not used. The test project is `tests/backend/Nexus.Api.Tests` (xUnit v3, run through Microsoft.Testing.Platform). It covers project dependency direction, startup configuration, the health endpoint, API conventions (including Problem Details for unhandled exceptions), logging and test database isolation, and the identity work: registration, sign-in, sign-out and the current user; the password limits; session lifetime, sliding renewal, the absolute limit and the security stamp, with a clock that the tests move; cookie attributes; antiforgery, including a test that every unsafe endpoint rejects a request without a token; `401`, `403` and the absence of redirects; rate limiting, including the shipped defaults and configuration overrides; the ownership architecture guards; and preferences. For projects and tasks it covers the entity, workflow, figure and validation rules; every endpoint, filter, sort and page boundary; history and comments; issue keys, including concurrent creation; cross-user isolation and the database's own refusal of a cross-owner link; project deletion, including rollback and a race, with command interceptors; concurrency; the module boundary; the number of queries a list takes; and the migrations, including the mapping of existing data and each one reversing, in a scratch database that the test creates and drops on the same server. The test database is built from the real migrations (`EnsureCreated` is never used), and the test-only entity's table is the only thing added by hand. The test connection string is `ConnectionStrings:NexusTest`, and tests refuse to run against any database other than `nexus_test`. See [Backend development](../operations/backend-development.md).
+- Backend tests run against a separate local PostgreSQL test database. Testcontainers is not used. The test project is `tests/backend/Nexus.Api.Tests` (xUnit v3, run through Microsoft.Testing.Platform). It covers project dependency direction, startup configuration, the health endpoint, API conventions (including Problem Details for unhandled exceptions), logging and test database isolation, and the identity work: registration, sign-in, sign-out and the current user; the password limits; session lifetime, sliding renewal, the absolute limit and the security stamp, with a clock that the tests move; cookie attributes; antiforgery, including a test that every unsafe endpoint rejects a request without a token; `401`, `403` and the absence of redirects; rate limiting, including the shipped defaults and configuration overrides; the ownership architecture guards; and preferences. For projects and tasks it covers the entity, workflow, figure and validation rules; every endpoint, filter, sort and page boundary; history and comments; issue keys, including concurrent creation; cross-user isolation and the database's own refusal of a cross-owner link; project deletion, including rollback and a race, with command interceptors; concurrency; the module boundary; the number of queries a list takes; notes, folders and attachments (the content allow-list, tree rules and races, inheritance, search, saving and version conflicts, upload checks and limits, cascades and isolation); and the migrations, including the mapping of existing data and each one reversing, in a scratch database that the test creates and drops on the same server. The test database is built from the real migrations (`EnsureCreated` is never used), and the test-only entity's table is the only thing added by hand. The test connection string is `ConnectionStrings:NexusTest`, and tests refuse to run against any database other than `nexus_test`. See [Backend development](../operations/backend-development.md).
 - Frontend tests use Vitest and Testing Library, run with jsdom, and sit beside the source as `*.test.ts(x)`. They replace `fetch` with a fake API that keeps state like the real one (`src/test/fakeApi.ts`: accounts, the session, preferences and antiforgery tokens that are bound to an identity), and need neither the backend nor the database. They cover the HTTP client and antiforgery handling, the authentication state, protected routes, sign-in, registration, sign-out and ended sessions, the safe return path, the password limits, account-backed appearance (loading, adopting, saving, account switching and failures), the system-status feature, the dashboard home page, routing, the application shell and its navigation, the shared UI components and hooks, the project and task pages and dialogs (every state, the sortable table, the board, the workflow moves, comments and activity, filters in the address, conflicts and failures), dates in several time zones, and accessibility audits. The fake API also serves projects and tasks. See [Frontend development](../operations/frontend-development.md).
 - Coverage areas: domain and application rules; API validation and authentication; cross-user data isolation; task and project relationships; dashboard layout validation; calendar date and time handling; frontend components and feature behaviour.
-- End-to-end tests use Playwright, sit in `src/frontend/e2e/`, and run in Google Chrome against the production build of the frontend, with the API stubbed at the network level. They cover the project and task journeys, the board including dragging, sorting and paging, local dates either side of midnight in two time zones, 375px layouts, and the application shell and the design system: the Appearance dialog and its focus handling, theme and accent switching, persistence after reload, keyboard navigation, the narrow-screen menu, the anonymous sign-in and registration pages, and axe-core accessibility audits including colour contrast. A second configuration, `playwright.integration.config.ts`, runs the journeys in which nothing is stubbed: the real API, the production build of the frontend and a real PostgreSQL database named `nexus_e2e`. They cover registration, sign-in, sign-out, account preferences that persist across reloads and devices, two users on one browser, antiforgery, cookie attributes, `SameSite=Strict` between two sites, an ended session and an altered cookie, and projects and tasks: persistence, the workflow, comments and history, the default order, conflicts between tabs, deletion keeping tasks, paging, and two users who cannot see or link each other's records. See [Frontend development](../operations/frontend-development.md).
+- End-to-end tests use Playwright, sit in `src/frontend/e2e/`, and run in Google Chrome against the production build of the frontend, with the API stubbed at the network level. They cover the project and task journeys, the board including dragging, sorting and paging, local dates either side of midnight in two time zones, 375px layouts, and the application shell and the design system: the Appearance dialog and its focus handling, theme and accent switching, persistence after reload, keyboard navigation, the narrow-screen menu, the anonymous sign-in and registration pages, and axe-core accessibility audits including colour contrast. A second configuration, `playwright.integration.config.ts`, runs the journeys in which nothing is stubbed: the real API, the production build of the frontend and a real PostgreSQL database named `nexus_e2e`. They cover registration, sign-in, sign-out, account preferences that persist across reloads and devices, two users on one browser, antiforgery, cookie attributes, `SameSite=Strict` between two sites, an ended session and an altered cookie, and projects and tasks: persistence, the workflow, comments and history, the default order, conflicts between tabs, deletion keeping tasks, paging, and two users who cannot see or link each other's records; and for notes, folders, formatting, search, images, downloads, project inheritance and deletion, conflicts between windows, size limits and isolation. See [Frontend development](../operations/frontend-development.md).
 
-## 15. Operations
+## 16. Operations
 
 - Local database backup and restore verification are performed with PowerShell scripts that run `pg_dump` and `pg_restore` inside the PostgreSQL container. Backups are written to the git-ignored `backups/` folder, and restores are verified in a separate scratch database. See [Database backup and restore](../operations/database-backup-restore.md).
 - The local database setup is described in [Local database](../operations/local-database.md).
+- Attachments are in the database, so backups include them and grow with them.
 - Backups are manual. Scheduled or automated backups are **not yet implemented**.
 - There is no hosted deployment. Deployment, HTTPS, secrets management and monitoring are **not yet implemented**.
 
-## 16. Architecture decision records
+## 17. Architecture decision records
 
 ADRs are stored in [docs/adr](../adr/README.md). Each accepted decision records its context, the decision, its consequences and its date.

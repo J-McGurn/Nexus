@@ -130,12 +130,13 @@ test.describe('Navigation on a narrow screen', () => {
     await menuButton(page).click();
     await menuButton(page).focus();
 
-    expect(await tabThrough(page, 7)).toEqual([
+    expect(await tabThrough(page, 8)).toEqual([
       'NEXUS',
       'Appearance',
       'Account',
       'Home',
       'Tasks',
+      'Notes',
       'Projects',
       'Try again',
     ]);

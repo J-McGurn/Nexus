@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { FakeModules } from '../src/test/fakeModules';
 import {
   accessibilityViolations,
   focusedName,
@@ -6,6 +7,7 @@ import {
   scrollsSideways,
   stubbedUser,
   stubModules,
+  stubNotes,
   type Accent,
   type Theme,
 } from './support';
@@ -152,7 +154,8 @@ for (const appearance of appearances) {
   test(`has no accessibility violations in ${appearance.theme} with the ${appearance.accent} accent`, async ({
     page,
   }) => {
-    const fake = await stubModules(page);
+    const fake = new FakeModules();
+    const notes = await stubNotes(page, fake);
     await saveAppearance(page, appearance);
     await page.goto('/projects');
     await expect(page.getByText('You have no projects yet')).toBeVisible();
@@ -186,6 +189,7 @@ for (const appearance of appearances) {
       ...inProject,
     });
     fake.addTask(me, { title: 'Whenever', ...inProject });
+    notes.addNote(me, { title: 'Measurements', ...inProject });
     await page.goto('/projects?status=all');
     await expect(projects(page)).toBeVisible();
     await expectNoViolations(page);
@@ -199,6 +203,7 @@ for (const appearance of appearances) {
     for (const [tab, ready] of [
       ['board', page.getByRole('region', { name: 'Blocked' })],
       ['tasks', page.getByRole('table', { name: 'Tasks' })],
+      ['notes', page.getByRole('table', { name: 'Notes' })],
       ['timeline', page.getByRole('list', { name: 'Timeline' })],
     ] as const) {
       await page.goto(`/projects/${project.id}?tab=${tab}`);
@@ -216,7 +221,8 @@ test('fits a 375px screen on every tab, wrapping long names', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  const fake = await stubModules(page);
+  const fake = new FakeModules();
+  const notes = await stubNotes(page, fake);
   const long = 'Unbroken'.repeat(15);
   const project = fake.addProject(me, {
     name: long,
@@ -228,11 +234,13 @@ test('fits a 375px screen on every tab, wrapping long names', async ({
     dueDate: '2030-01-01',
   });
 
+  notes.addNote(me, { title: long, projectId: project.id });
+
   await page.goto('/projects');
   await expect(projects(page)).toBeVisible();
   expect(await scrollsSideways(page)).toBe(false);
 
-  for (const tab of ['overview', 'board', 'tasks', 'timeline']) {
+  for (const tab of ['overview', 'board', 'tasks', 'notes', 'timeline']) {
     await page.goto(`/projects/${project.id}?tab=${tab}`);
     await expect(page.getByRole('tabpanel')).toContainText(
       tab === 'overview' ? 'Created UNB-1' : 'Unbroken',

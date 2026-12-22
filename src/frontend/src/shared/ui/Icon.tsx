@@ -19,6 +19,27 @@ const paths = {
   check: 'M5 12.5l4.5 4.5L19 7.5',
   circle: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z',
   archive: 'M3 5h18v4H3zM5 9v10h14V9M10 13h4',
+  folder:
+    'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',
+  chevronRight: 'M9 6l6 6-6 6',
+  more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+  plus: 'M12 5v14M5 12h14',
+  textSmaller: 'M3 18 8.5 6 14 18M5 14h7M16 9h6',
+  textLarger: 'M3 18 8.5 6 14 18M5 14h7M16 9h6M19 6v6',
+  image:
+    'M3 5h18v14H3zM8.5 9a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM21 16l-5-5-8 8',
+  attachment:
+    'M20 11.5 12 19.5a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17.5a2 2 0 0 1-3-3l7.5-7.5',
+  table: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14',
+  checklist: 'M3.5 6.5 5 8l3-3M3.5 16.5 5 18l3-3M11 6.5h10M11 16.5h10',
+  bulletList: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01',
+  numberedList: 'M10 6h11M10 12h11M10 18h11M4 4.5h1v4M3.5 15.5h2l-2 3h2',
+  link: 'M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5',
+  alignLeft: 'M4 6h16M4 10h10M4 14h16M4 18h10',
+  alignCenter: 'M4 6h16M7 10h10M4 14h16M7 18h10',
+  alignRight: 'M4 6h16M10 10h10M4 14h16M10 18h10',
+  undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+  redo: 'm15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
   progress: 'M12 4a8 8 0 1 0 8 8M12 4a8 8 0 0 1 8 8M12 8v4l3 2',
 } as const;
 

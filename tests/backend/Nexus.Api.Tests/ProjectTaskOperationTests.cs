@@ -206,7 +206,8 @@ public sealed class ProjectTaskOperationTests : IDisposable
         await using var db = DataLayer.Context(owner);
         var spy = new SpyTaskService(db);
         var service = new ProjectService(
-            db, new FixedCurrentUser(owner), TimeProvider.System, spy, DataLayer.TaskKeys(db, owner));
+            db, new FixedCurrentUser(owner), TimeProvider.System, spy, DataLayer.TaskKeys(db, owner),
+            DataLayer.NoteService(db, owner));
 
         Assert.IsType<ServiceResult.Ok>(await service.DeleteAsync(project, Ct));
 

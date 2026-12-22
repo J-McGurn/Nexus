@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import { FakeModules } from './fakeModules';
+import { FakeNotes } from './fakeNotes';
 import { jsonResponse } from './responses';
 
 export interface FakeAccount {
@@ -67,6 +68,8 @@ export class FakeApi {
   private tokenCount = 0;
   /** Projects and tasks, kept per account. */
   readonly modules = new FakeModules();
+  /** Folders and notes, kept per account. */
+  readonly notes = new FakeNotes(() => this.modules.projects);
   private interceptions: {
     method: string;
     path: RegExp;
@@ -144,7 +147,9 @@ export class FakeApi {
       const body =
         typeof init?.body === 'string'
           ? (JSON.parse(init.body) as unknown)
-          : undefined;
+          : init?.body instanceof FormData
+            ? init.body
+            : undefined;
       const request = {
         method,
         path,
@@ -192,7 +197,14 @@ export class FakeApi {
     if (/^\/api\/v1\/(projects|tasks)(\/|\?|$)/.test(path)) {
       if (!this.current) return problem(401, 'Unauthorized');
       const url = new URL(path, 'http://fake.test');
+      const project = /^\/api\/v1\/projects\/([^/]+)$/.exec(url.pathname)?.[1];
+      if (method === 'DELETE' && project) this.notes.clearProject(project);
       return this.modules.handle(this.current.id, method, url, input);
+    }
+    if (/^\/api\/v1\/(notes|note-folders)(\/|\?|$)/.test(path)) {
+      if (!this.current) return problem(401, 'Unauthorized');
+      const url = new URL(path, 'http://fake.test');
+      return this.notes.handle(this.current.id, method, url, input);
     }
     switch (`${method} ${path}`) {
       case 'GET /api/v1/me':

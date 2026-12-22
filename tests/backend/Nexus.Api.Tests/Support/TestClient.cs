@@ -59,7 +59,11 @@ internal sealed class TestClient(HttpClient http) : IDisposable
         }
 
         using var request = new HttpRequestMessage(method, path);
-        if (body is not null)
+        if (body is HttpContent content)
+        {
+            request.Content = content;
+        }
+        else if (body is not null)
         {
             request.Content = JsonContent.Create(body);
         }

@@ -4,6 +4,8 @@ Backups of the development database are created with `pg_dump`, and verified wit
 
 Backups are manual. Scheduled or automated backups are not implemented.
 
+Note attachments are stored in the database, so a backup includes them, and grows with them.
+
 ## Where backups are stored
 
 Backups are written to the `backups/` folder in the repository root. The folder is git-ignored. The container sees it as `/backups`.

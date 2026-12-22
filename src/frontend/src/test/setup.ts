@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
+import { resetStores } from '../features/notes/sessionStore';
 import { clearAntiforgeryToken } from '../shared/api/antiforgery';
 import { setUnauthorizedHandler } from '../shared/api/http';
 
@@ -16,8 +17,17 @@ HTMLDialogElement.prototype.close = function close() {
   this.dispatchEvent(new Event('close'));
 };
 
+// The editor measures text to place the caret and scroll to it. jsdom lays nothing out, so there is nothing to measure.
+const noRects = () => Object.assign([], { item: () => null }) as DOMRectList;
+const emptyRect = () => new DOMRect(0, 0, 0, 0);
+Range.prototype.getClientRects = noRects;
+Range.prototype.getBoundingClientRect = emptyRect;
+document.elementFromPoint = () => null;
+
 afterEach(() => {
   cleanup();
+  // Open notes are held outside the components, and would otherwise carry over too.
+  resetStores();
   // Both are held in memory by the API client, and would otherwise carry over from one test to the next.
   clearAntiforgeryToken();
   setUnauthorizedHandler(null);

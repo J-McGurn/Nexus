@@ -7,11 +7,11 @@ export interface NavigationItem {
   to?: string;
 }
 
-/** Notes and Calendar have no route: they are not implemented. */
+/** Calendar has no route: it is not implemented. */
 export const navigationItems: readonly NavigationItem[] = [
   { label: 'Home', icon: 'home', to: '/' },
   { label: 'Tasks', icon: 'tasks', to: '/tasks' },
-  { label: 'Notes', icon: 'notes' },
+  { label: 'Notes', icon: 'notes', to: '/notes' },
   { label: 'Projects', icon: 'projects', to: '/projects' },
   { label: 'Calendar', icon: 'calendar' },
 ];

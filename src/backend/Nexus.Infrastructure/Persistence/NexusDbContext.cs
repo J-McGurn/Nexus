@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Nexus.Application.Ownership;
+using Nexus.Domain.Notes;
 using Nexus.Domain.Ownership;
 using Nexus.Domain.Preferences;
 using Nexus.Domain.Projects;
@@ -32,6 +33,14 @@ public sealed class NexusDbContext(DbContextOptions<NexusDbContext> options, ICu
     public DbSet<TaskHistoryEntry> TaskHistory => Set<TaskHistoryEntry>();
 
     public DbSet<TaskComment> TaskComments => Set<TaskComment>();
+
+    public DbSet<NoteFolder> NoteFolders => Set<NoteFolder>();
+
+    public DbSet<Note> Notes => Set<Note>();
+
+    public DbSet<NoteAttachment> NoteAttachments => Set<NoteAttachment>();
+
+    public DbSet<NoteAttachmentContent> NoteAttachmentContents => Set<NoteAttachmentContent>();
 
     // Read by the query filter for every query this context instance runs. It is null when there is no
     // authenticated user, and then no owned row matches, so anonymous and background contexts see nothing.

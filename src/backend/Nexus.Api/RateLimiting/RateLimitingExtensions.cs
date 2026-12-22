@@ -13,18 +13,20 @@ public static class RateLimitingExtensions
     public const string RegistrationPolicy = "registration";
 
     /// <summary>
-    /// Registers the built-in rate limiter for sign-in and registration, partitioned by client IP address. The
-    /// address is the connection's remote address. Forwarded headers are trusted only from proxies named in
-    /// <c>ForwardedHeaders:KnownProxies</c> or <c>ForwardedHeaders:KnownNetworks</c>, and not at all otherwise.
+    /// Registers the built-in rate limiter for sign-in and registration, partitioned by client IP address, and the
+    /// per-user limiter for uploads. The address is the connection's remote address. Forwarded headers are trusted
+    /// only from proxies named in <c>ForwardedHeaders:KnownProxies</c> or <c>ForwardedHeaders:KnownNetworks</c>, and
+    /// not at all otherwise.
     /// </summary>
     public static IServiceCollection AddNexusRateLimiting(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<RateLimitingOptions>()
             .Bind(configuration.GetSection(RateLimitingOptions.SectionName))
             .Validate(
-                options => IsValid(options.SignIn) && IsValid(options.Registration),
+                options => IsValid(options.SignIn) && IsValid(options.Registration) && IsValid(options.Upload),
                 "Each rate limit needs a permit limit of at least 1 and a window between 1 second and 1 day.")
             .ValidateOnStart();
+        services.AddSingleton<UploadRateLimiter>();
 
         services.AddRateLimiter(limiter =>
         {

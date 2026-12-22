@@ -152,6 +152,206 @@ namespace Nexus.Infrastructure.Persistence.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("Nexus.Domain.Notes.Note", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("FolderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PlainText")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProjectMode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset>("UpdatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("OwnerId", "Id")
+                        .HasName("AK_Notes_OwnerId_Id");
+
+                    b.HasIndex("OwnerId", "ProjectId");
+
+                    b.HasIndex("OwnerId", "FolderId", "Position");
+
+                    b.ToTable("Notes", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Notes_Position", "\"Position\" >= 0");
+
+                            t.HasCheckConstraint("CK_Notes_ProjectId", "(\"ProjectMode\" = 'Project') = (\"ProjectId\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_Notes_ProjectMode", "\"ProjectMode\" IN ('Inherit', 'Project', 'None')");
+
+                            t.HasCheckConstraint("CK_Notes_Title_NotBlank", "char_length(btrim(\"Title\")) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Notes.NoteAttachment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTimeOffset>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<Guid>("NoteId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("UnreferencedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("OwnerId", "Id")
+                        .HasName("AK_NoteAttachments_OwnerId_Id");
+
+                    b.HasIndex("OwnerId", "NoteId");
+
+                    b.ToTable("NoteAttachments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_NoteAttachments_Kind", "\"Kind\" IN ('Image', 'File')");
+
+                            t.HasCheckConstraint("CK_NoteAttachments_SizeBytes", "\"SizeBytes\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Notes.NoteAttachmentContent", b =>
+                {
+                    b.Property<Guid>("AttachmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("AttachmentId");
+
+                    b.HasIndex("OwnerId", "AttachmentId")
+                        .IsUnique();
+
+                    b.ToTable("NoteAttachmentContents", (string)null);
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Notes.NoteFolder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ParentFolderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ProjectMode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset>("UpdatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("OwnerId", "Id")
+                        .HasName("AK_NoteFolders_OwnerId_Id");
+
+                    b.HasIndex("OwnerId", "ProjectId");
+
+                    b.HasIndex("OwnerId", "ParentFolderId", "Position");
+
+                    b.ToTable("NoteFolders", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_NoteFolders_Name_NotBlank", "char_length(btrim(\"Name\")) > 0");
+
+                            t.HasCheckConstraint("CK_NoteFolders_ParentFolderId", "\"ParentFolderId\" <> \"Id\"");
+
+                            t.HasCheckConstraint("CK_NoteFolders_Position", "\"Position\" >= 0");
+
+                            t.HasCheckConstraint("CK_NoteFolders_ProjectId", "(\"ProjectMode\" = 'Project') = (\"ProjectId\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_NoteFolders_ProjectMode", "\"ProjectMode\" IN ('Inherit', 'Project', 'None')");
+                        });
+                });
+
             modelBuilder.Entity("Nexus.Domain.Preferences.UserPreferences", b =>
                 {
                     b.Property<Guid>("OwnerId")
@@ -567,6 +767,80 @@ namespace Nexus.Infrastructure.Persistence.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Notes.Note", b =>
+                {
+                    b.HasOne("Nexus.Infrastructure.Identity.NexusUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Notes.NoteFolder", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId", "FolderId")
+                        .HasPrincipalKey("OwnerId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Nexus.Domain.Projects.Project", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId", "ProjectId")
+                        .HasPrincipalKey("OwnerId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Notes.NoteAttachment", b =>
+                {
+                    b.HasOne("Nexus.Infrastructure.Identity.NexusUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Notes.Note", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId", "NoteId")
+                        .HasPrincipalKey("OwnerId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Notes.NoteAttachmentContent", b =>
+                {
+                    b.HasOne("Nexus.Infrastructure.Identity.NexusUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Notes.NoteAttachment", null)
+                        .WithOne()
+                        .HasForeignKey("Nexus.Domain.Notes.NoteAttachmentContent", "OwnerId", "AttachmentId")
+                        .HasPrincipalKey("Nexus.Domain.Notes.NoteAttachment", "OwnerId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Notes.NoteFolder", b =>
+                {
+                    b.HasOne("Nexus.Infrastructure.Identity.NexusUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Notes.NoteFolder", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId", "ParentFolderId")
+                        .HasPrincipalKey("OwnerId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Nexus.Domain.Projects.Project", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId", "ProjectId")
+                        .HasPrincipalKey("OwnerId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Nexus.Domain.Preferences.UserPreferences", b =>

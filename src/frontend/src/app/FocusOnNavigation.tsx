@@ -10,7 +10,11 @@ const authPaths = ['/sign-in', '/register'];
  * previous path is compared rather than a "first render" flag, because StrictMode runs effects twice.
  */
 export function FocusOnNavigation() {
-  const { pathname } = useLocation();
+  const location = useLocation();
+  // Notes is one page: choosing another note there changes the address, and focus stays where the user put it.
+  const pathname = location.pathname.startsWith('/notes')
+    ? '/notes'
+    : location.pathname;
   const rendered = useRef(pathname);
 
   useEffect(() => {

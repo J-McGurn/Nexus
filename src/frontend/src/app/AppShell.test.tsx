@@ -32,7 +32,7 @@ describe('AppShell navigation', () => {
     ).toEqual([
       'Home',
       'Tasks',
-      'Notes (not yet available)',
+      'Notes',
       'Projects',
       'Calendar (not yet available)',
     ]);
@@ -40,7 +40,7 @@ describe('AppShell navigation', () => {
       within(nav)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Home', 'Tasks', 'Projects']);
+    ).toEqual(['Home', 'Tasks', 'Notes', 'Projects']);
     await screen.findByText('The NEXUS API is healthy.');
   });
 
@@ -85,7 +85,7 @@ describe('AppShell navigation', () => {
     const nav = screen.getByRole('navigation', { name: 'Primary' });
 
     const focusable = [];
-    for (let i = 0; i < 8; i += 1) {
+    for (let i = 0; i < 9; i += 1) {
       await user.tab();
       focusable.push(document.activeElement);
     }
@@ -93,7 +93,7 @@ describe('AppShell navigation', () => {
     expect(
       focusable.filter((element) => element && nav.contains(element)),
     ).toEqual(
-      ['Home', 'Tasks', 'Projects'].map((name) =>
+      ['Home', 'Tasks', 'Notes', 'Projects'].map((name) =>
         within(nav).getByRole('link', { name }),
       ),
     );
@@ -210,6 +210,7 @@ describe('AppShell navigation', () => {
     expect(menuButton).toHaveAttribute('aria-expanded', 'true');
 
     // Through the other links of the menu, and then on into the content.
+    await user.tab();
     await user.tab();
     await user.tab();
     expect(screen.getByRole('link', { name: 'Projects' })).toHaveFocus();

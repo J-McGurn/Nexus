@@ -15,6 +15,7 @@ public sealed class ModuleConventionTests
     [Theory]
     [InlineData("Projects", "Tasks")]
     [InlineData("Tasks", "Projects")]
+    [InlineData("Notes", "Projects")]
     public void A_module_only_reads_the_tables_of_another_module(string module, string otherTable)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -70,6 +71,58 @@ public sealed class ModuleConventionTests
             ],
             routes);
         Assert.All(endpoints, e => Assert.NotEmpty(e.Metadata.GetOrderedMetadata<IAuthorizeData>()));
+    }
+
+    [Fact]
+    public void The_projects_and_tasks_modules_do_not_read_or_write_the_notes_tables()
+    {
+        var infrastructure = Path.Combine(RepositoryRoot(), "src", "backend", "Nexus.Infrastructure");
+        var sources = Directory.EnumerateFiles(Path.Combine(infrastructure, "Projects"), "*.cs")
+            .Concat(Directory.EnumerateFiles(Path.Combine(infrastructure, "Tasks"), "*.cs"));
+
+        // They ask the Notes module's service instead.
+        Assert.All(sources, file => Assert.DoesNotMatch(@"\bdb\.Note|\bSet<Note", File.ReadAllText(file)));
+    }
+
+    /// <summary>As the test below, for the note and folder endpoints.</summary>
+    [Fact]
+    public async Task Every_note_endpoint_is_enumerated_by_the_guards_and_requires_authorization()
+    {
+        await using var factory = new NexusApiFactory(TestDatabase.ConnectionString);
+        using var client = factory.CreateTestClient();
+        _ = await client.GetAsync("/api/v1/me");
+
+        var endpoints = TestEndpointRegistry.AllEndpoints(factory.Services)
+            .Where(e => Regex.IsMatch(e.RoutePattern.RawText!, "^/api/v1/(notes|note-folders)"))
+            .ToList();
+        var routes = endpoints
+            .Select(e => $"{e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods[0]} {e.RoutePattern.RawText!.TrimEnd('/')}")
+            .Distinct()
+            .Order(StringComparer.Ordinal);
+
+        Assert.Equal(
+            [
+                "DELETE /api/v1/note-folders/{id:guid}", "DELETE /api/v1/notes/{id:guid}",
+                "DELETE /api/v1/notes/{id:guid}/attachments/{attachmentId:guid}",
+                "GET /api/v1/note-folders/{id:guid}/deletion-summary", "GET /api/v1/notes/search", "GET /api/v1/notes/tree",
+                "GET /api/v1/notes/{id:guid}", "GET /api/v1/notes/{id:guid}/attachments/{attachmentId:guid}",
+                "POST /api/v1/note-folders", "POST /api/v1/note-folders/{id:guid}/move", "POST /api/v1/notes",
+                "POST /api/v1/notes/{id:guid}/attachments", "POST /api/v1/notes/{id:guid}/move",
+                "PUT /api/v1/note-folders/{id:guid}", "PUT /api/v1/notes/{id:guid}",
+            ],
+            routes);
+        Assert.All(endpoints, e => Assert.NotEmpty(e.Metadata.GetOrderedMetadata<IAuthorizeData>()));
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "src", "backend", "Nexus.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory!.FullName;
     }
 
     [Fact]

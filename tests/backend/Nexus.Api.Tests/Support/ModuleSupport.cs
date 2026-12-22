@@ -2,8 +2,11 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Npgsql;
+using Nexus.Application.Notes;
 using Nexus.Infrastructure.Identity;
+using Nexus.Infrastructure.Notes;
 using Nexus.Infrastructure.Persistence;
 using Nexus.Infrastructure.Projects;
 using Nexus.Infrastructure.Tasks;
@@ -232,7 +235,11 @@ internal static class DataLayer
         new(db, new FixedCurrentUser(userId), TimeProvider.System, TaskKeys(db, userId));
 
     public static ProjectService ProjectService(NexusDbContext db, Guid userId) =>
-        new(db, new FixedCurrentUser(userId), TimeProvider.System, TaskService(db, userId), TaskKeys(db, userId));
+        new(db, new FixedCurrentUser(userId), TimeProvider.System, TaskService(db, userId), TaskKeys(db, userId),
+            NoteService(db, userId));
+
+    public static NoteService NoteService(NexusDbContext db, Guid userId) =>
+        new(db, new FixedCurrentUser(userId), TimeProvider.System, Options.Create(new NoteAttachmentOptions()));
 
     public static async Task<Guid> NewUserAsync()
     {
