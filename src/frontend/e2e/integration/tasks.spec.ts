@@ -43,7 +43,9 @@ test('tasks are numbered, moved and kept through archiving and deleting their pr
   await dialog.getByLabel('Project').selectOption({ label: 'Garage' });
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Task saved.')).toBeVisible();
-  await expect(page.getByText('KIT-2 · Task')).toBeVisible();
+  await expect(
+    page.getByRole('navigation', { name: 'Breadcrumb' }).getByText('KIT-2'),
+  ).toBeVisible();
   await page.getByRole('tab', { name: 'Activity' }).click();
   await expect(page.getByRole('list', { name: 'Activity' })).toContainText(
     'Kitchen',

@@ -59,6 +59,34 @@ describe('useApiResource', () => {
     expect(result.current.state).toEqual({ kind: 'success', value: 'new' });
   });
 
+  it('keeps the content when a refresh fails, and says so until one succeeds', async () => {
+    const { calls, load } = controlled();
+    const { result } = renderHook(() => useApiResource('a', load));
+    await act(async () => calls[0]!.resolve('old'));
+
+    act(() => result.current.refresh());
+    await act(async () => calls[1]!.reject(new ApiError('Unreachable.', null)));
+
+    expect(result.current.state).toEqual({ kind: 'success', value: 'old' });
+    expect(result.current.refreshError).toBe('Unreachable.');
+
+    act(() => result.current.refresh());
+    await act(async () => calls[2]!.resolve('new'));
+    expect(result.current.state).toEqual({ kind: 'success', value: 'new' });
+    expect(result.current.refreshError).toBeNull();
+  });
+
+  it('gives up the content when a refresh finds that the record is gone', async () => {
+    const { calls, load } = controlled();
+    const { result } = renderHook(() => useApiResource('a', load));
+    await act(async () => calls[0]!.resolve('old'));
+
+    act(() => result.current.refresh());
+    await act(async () => calls[1]!.reject(new ApiError('Gone.', 404)));
+
+    expect(result.current.state).toMatchObject({ kind: 'error', status: 404 });
+  });
+
   it('loads for a new key, abandons the previous request and ignores its late answer', async () => {
     const { calls, load } = controlled();
     const { result, rerender } = renderHook(

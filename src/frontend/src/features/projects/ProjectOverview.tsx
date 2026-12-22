@@ -105,6 +105,13 @@ function NeedsAttention({ project }: { project: Project }) {
           rowKey={(task) => task.id}
         />
       )}
+      {tasks.state.kind === 'success' &&
+        tasks.state.value.totalCount > tasks.state.value.items.length && (
+          <p className="muted">
+            Showing {tasks.state.value.items.length} of{' '}
+            {tasks.state.value.totalCount}.
+          </p>
+        )}
     </section>
   );
 }

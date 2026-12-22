@@ -344,6 +344,48 @@ describe('the tasks page', () => {
   });
 });
 
+describe('creating a task that the list leaves out', () => {
+  async function create(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: 'Create task' }));
+    const dialog = screen.getByRole('dialog', { name: 'New task' });
+    await user.type(within(dialog).getByLabelText(/^Title/), 'Hidden');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create task' }),
+    );
+  }
+  const leftOut = /leave it out of this list/;
+
+  it('says so, with a link to it, until the filters change', async () => {
+    const user = userEvent.setup();
+    setUp();
+    renderApp('/tasks?status=done');
+    await screen.findByText('No tasks match these filters');
+
+    await create(user);
+
+    expect(await screen.findByText(leftOut)).toHaveTextContent(
+      'TASK-1 created.',
+    );
+    expect(screen.getByRole('link', { name: 'TASK-1' })).toBeInTheDocument();
+    await expectNoAccessibilityViolations();
+    await user.selectOptions(screen.getByLabelText('Status'), 'all');
+    await table();
+    expect(screen.queryByText(leftOut)).not.toBeInTheDocument();
+  });
+
+  it('says nothing when the new task is in the list', async () => {
+    const user = userEvent.setup();
+    setUp();
+    renderApp('/tasks');
+    await screen.findByText('You have no tasks yet');
+
+    await create(user);
+
+    await table();
+    expect(screen.queryByText(leftOut)).not.toBeInTheDocument();
+  });
+});
+
 describe('the full task view', () => {
   function withTask() {
     const api = setUp();
@@ -567,7 +609,7 @@ describe('the full task view', () => {
     expect(
       within(await entries('Activity')).getAllByRole('listitem'),
     ).toHaveLength(2);
-    expect(screen.queryByLabelText('Add a comment')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Add a comment')).not.toBeVisible();
     await expectNoAccessibilityViolations();
   });
 
@@ -650,6 +692,92 @@ describe('the full task view', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('never saves a comment edit over a change made elsewhere', async () => {
+    const user = userEvent.setup();
+    const { api, task } = withTask();
+    const comment = api.modules.addComment(task, 'Original');
+    renderApp(`/tasks/${task.id}`);
+    await user.click(
+      await screen.findByRole('button', { name: /^Edit comment from/ }),
+    );
+    await user.clear(screen.getByLabelText('Edit comment'));
+    await user.type(screen.getByLabelText('Edit comment'), 'My draft');
+    comment.text = 'Theirs';
+    api.modules.touch(comment);
+
+    const save = () =>
+      user.click(screen.getByRole('button', { name: 'Save comment' }));
+    await save();
+    // The newer text is shown beside the draft, and saving again is still refused.
+    expect(await screen.findByText('Theirs')).toBeInTheDocument();
+    await save();
+    await waitFor(() =>
+      expect(api.matching('PUT', /comments/)).toHaveLength(2),
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'changed elsewhere',
+    );
+    expect(comment.text).toBe('Theirs');
+    expect(screen.getByLabelText('Edit comment')).toHaveValue('My draft');
+    await expectNoAccessibilityViolations();
+
+    // Starting again from the newer text can save.
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(
+      screen.getByRole('button', { name: /^Edit comment from/ }),
+    );
+    expect(screen.getByLabelText('Edit comment')).toHaveValue('Theirs');
+    await save();
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Edit comment')).not.toBeInTheDocument(),
+    );
+  });
+
+  it('keeps comment drafts while the activity tabs change', async () => {
+    const user = userEvent.setup();
+    const { api, task } = withTask();
+    api.modules.addComment(task, 'Original');
+    renderApp(`/tasks/${task.id}`);
+    await user.click(
+      await screen.findByRole('button', { name: /^Edit comment from/ }),
+    );
+    await user.type(screen.getByLabelText('Edit comment'), ' and more');
+    await user.type(screen.getByLabelText('Add a comment'), 'Half written');
+
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    await user.click(screen.getByRole('tab', { name: 'Comments' }));
+
+    expect(screen.getByLabelText('Add a comment')).toHaveValue('Half written');
+    expect(await screen.findByLabelText('Edit comment')).toHaveValue(
+      'Original and more',
+    );
+    // A restored edit does not take the focus from the tab.
+    expect(screen.getByRole('tab', { name: 'Comments' })).toHaveFocus();
+  });
+
+  it('keeps the page and the draft when reading a moved task again fails', async () => {
+    const user = userEvent.setup();
+    const { api, task } = withTask();
+    renderApp(`/tasks/${task.id}`);
+    await heading('Map URLs');
+    await user.type(screen.getByLabelText('Add a comment'), 'Half written');
+    api.once('GET', new RegExp(`/tasks/${task.id}$`), down);
+
+    await press(user, 'Next: In progress');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The latest changes could not be loaded.',
+    );
+    expect(screen.getByLabelText('Add a comment')).toHaveValue('Half written');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
+    );
+    expect(
+      within(moves()).getByRole('button', { name: 'Next: Done' }),
+    ).toBeInTheDocument();
   });
 
   it('explains a conflict when editing and loads the latest version', async () => {

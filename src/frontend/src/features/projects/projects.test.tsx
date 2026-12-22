@@ -263,6 +263,47 @@ describe('a project’s page', () => {
     return localToday(date);
   };
 
+  it('says how many tasks need attention when not all are listed', async () => {
+    const api = setUp();
+    const project = api.modules.addProject(me, { name: 'Busy' });
+    for (let number = 1; number <= 55; number += 1) {
+      api.modules.addTask(me, {
+        title: `Late ${number}`,
+        projectId: project.id,
+        dueDate: day(-1),
+      });
+    }
+    open(project);
+
+    expect(await screen.findByText('Showing 50 of 55.')).toBeInTheDocument();
+  });
+
+  it('says when a task added from the header is filtered out of the Tasks tab', async () => {
+    const user = userEvent.setup();
+    const api = setUp();
+    const project = api.modules.addProject(me, { name: 'Kitchen' });
+    renderApp(`/projects/${project.id}?tab=tasks&status=done`);
+    await screen.findByText('No tasks match these filters');
+
+    await user.click(screen.getByRole('button', { name: 'Add task' }));
+    const dialog = screen.getByRole('dialog', { name: 'New task' });
+    await user.type(within(dialog).getByLabelText(/^Title/), 'Hidden');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create task' }),
+    );
+
+    expect(
+      await screen.findByText(/leave it out of this list/),
+    ).toBeInTheDocument();
+    // Leaving the tab forgets it.
+    await user.click(screen.getByRole('tab', { name: 'Board' }));
+    await user.click(screen.getByRole('tab', { name: /^Tasks/ }));
+    await screen.findByRole('table', { name: 'Tasks' });
+    expect(
+      screen.queryByText(/leave it out of this list/),
+    ).not.toBeInTheDocument();
+  });
+
   it('shows the header, three key figures and the Overview', async () => {
     const { api, project } = withProject();
     api.modules.addTask(me, {

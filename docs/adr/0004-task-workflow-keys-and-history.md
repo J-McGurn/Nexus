@@ -43,7 +43,7 @@ The choices below shape the schema and the API, and are costly to change once da
 **Views**
 
 - Task tables are built from a list of column definitions.
-- A single task opens on a page of its own, outside the app's header and navigation.
+- A single task opens on a page of its own, within the app's header and navigation. As first accepted, it opened outside them. This was changed on 2026-12-22.
 
 ## Alternatives considered
 

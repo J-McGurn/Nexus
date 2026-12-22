@@ -11,6 +11,7 @@ import { LoadingState } from '../../shared/ui/LoadingState';
 import { Pagination } from '../../shared/ui/Pagination';
 import { SearchForm, searchMaxLength } from '../../shared/ui/SearchForm';
 import { SelectField } from '../../shared/ui/SelectField';
+import { StaleNotice } from '../../shared/ui/StaleNotice';
 import {
   getProject,
   listProjectOptions,
@@ -109,6 +110,8 @@ function columns(showProject: boolean, from: string): Column<Task>[] {
 interface TaskBrowserProps {
   /** Set on a project's page: its tasks only, with no project column or filter. */
   project?: { id: string; name: string; taskCount: number };
+  /** A task that was just added from outside the table, so that it can say when the list leaves it out. */
+  addedTask?: Task;
   /** Told when a task has been added, so that figures can be read again. */
   onChanged?: () => void;
   /** Told of something worth announcing. */
@@ -121,6 +124,7 @@ interface TaskBrowserProps {
  */
 export function TaskBrowser({
   project,
+  addedTask,
   onChanged,
   announce,
 }: TaskBrowserProps) {
@@ -146,21 +150,31 @@ export function TaskBrowser({
     direction,
     page,
   };
-  const tasks = useApiResource(
-    `tasks ${JSON.stringify(request)}`,
-    async (signal) => {
-      const result = await listTasks(request, signal);
-      // Tell "no tasks at all" apart from "no open tasks".
-      let hasAny = result.totalCount > 0 || filtered;
-      if (!hasAny) {
-        hasAny = project
-          ? project.taskCount > 0
-          : (await listTasks({ status: 'all', pageSize: 1 }, signal))
-              .totalCount > 0;
-      }
-      return { ...result, hasAny };
-    },
+  const requestKey = `tasks ${JSON.stringify(request)}`;
+  const tasks = useApiResource(requestKey, async (signal) => {
+    const result = await listTasks(request, signal);
+    // Tell "no tasks at all" apart from "no open tasks".
+    let hasAny = result.totalCount > 0 || filtered;
+    if (!hasAny) {
+      hasAny = project
+        ? project.taskCount > 0
+        : (await listTasks({ status: 'all', pageSize: 1 }, signal)).totalCount >
+          0;
+    }
+    return { ...result, hasAny };
+  });
+
+  // The last task created here, the list it was created into, and what that list showed at the time.
+  const [created, setCreated] = useState<{
+    task: Task;
+    request: string;
+    before: unknown;
+  } | null>(() =>
+    addedTask ? { task: addedTask, request: requestKey, before: null } : null,
   );
+
+  // Forgotten once the list asks for something else, so that going back does not bring the note with it.
+  if (created !== null && created.request !== requestKey) setCreated(null);
 
   const change = useCallback(
     (changes: Record<string, string | null>) =>
@@ -196,6 +210,15 @@ export function TaskBrowser({
   useEffect(() => {
     if (pastTheEnd) goToPage(lastPage);
   }, [pastTheEnd, lastPage, goToPage]);
+
+  // Only once the list has been read again since the task was added.
+  const leftOut =
+    created !== null &&
+    loaded !== null &&
+    loaded !== created.before &&
+    !loaded.items.some((task) => task.id === created.task.id)
+      ? created.task
+      : null;
 
   const create = <Button onClick={() => setCreating(true)}>Create task</Button>;
 
@@ -245,6 +268,21 @@ export function TaskBrowser({
         </div>
       </div>
 
+      <p role="status" className="announcement muted">
+        {leftOut && (
+          <>
+            <Link
+              to={`/tasks/${leftOut.id}`}
+              state={{ from: location.pathname + location.search }}
+            >
+              {leftOut.key}
+            </Link>{' '}
+            created. The filters or the page leave it out of this list.
+          </>
+        )}
+      </p>
+      <StaleNotice message={tasks.refreshError} onRetry={tasks.refresh} />
+
       {tasks.state.kind === 'loading' && (
         <LoadingState label="Loading tasks…" />
       )}
@@ -291,6 +329,7 @@ export function TaskBrowser({
         onSaved={(task) => {
           setCreating(false);
           announce(`${task.key} created.`);
+          setCreated({ task, request: requestKey, before: loaded });
           tasks.refresh();
           onChanged?.();
         }}

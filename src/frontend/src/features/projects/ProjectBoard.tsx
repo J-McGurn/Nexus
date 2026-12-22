@@ -8,6 +8,7 @@ import type { Paged } from '../../shared/api/paging';
 import { Button } from '../../shared/ui/Button';
 import { FormAlert } from '../../shared/ui/FormAlert';
 import { LoadingState } from '../../shared/ui/LoadingState';
+import { StaleNotice } from '../../shared/ui/StaleNotice';
 import {
   listTasks,
   moveTask,
@@ -65,6 +66,8 @@ export function ProjectBoard({
 
   const failed = columns.find((c) => resources[c].state.kind === 'error');
   const all = columns.flatMap((c) => resources[c].lastValue?.items ?? []);
+  const stale =
+    columns.map((c) => resources[c].refreshError).find(Boolean) ?? null;
 
   useEffect(() => {
     if (!follow.current) return;
@@ -148,6 +151,10 @@ export function ProjectBoard({
         {announcement}
       </p>
       {problem && <FormAlert>{problem}</FormAlert>}
+      <StaleNotice
+        message={stale}
+        onRetry={() => columns.forEach((c) => resources[c].refresh())}
+      />
       {all.length === 0 && columns.some((c) => !resources[c].lastValue) ? (
         <LoadingState label="Loading the board…" />
       ) : (

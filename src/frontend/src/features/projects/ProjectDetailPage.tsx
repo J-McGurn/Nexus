@@ -8,10 +8,11 @@ import { Button } from '../../shared/ui/Button';
 import { ConfirmDialog } from '../../shared/ui/ConfirmDialog';
 import { FormAlert } from '../../shared/ui/FormAlert';
 import { LoadingState } from '../../shared/ui/LoadingState';
+import { StaleNotice } from '../../shared/ui/StaleNotice';
 import { StatusBadge } from '../../shared/ui/StatusBadge';
 import { Tabs } from '../../shared/ui/Tabs';
 import { useAnnouncement } from '../../shared/useAnnouncement';
-import { listTasks } from '../tasks/api';
+import { listTasks, type Task } from '../tasks/api';
 import { TaskBrowser } from '../tasks/TaskBrowser';
 import { TaskFormDialog } from '../tasks/TaskFormDialog';
 import {
@@ -42,7 +43,11 @@ function ProjectDetail({ projectId }: { projectId: string }) {
 
   if (project.state.kind === 'success') {
     return (
-      <ProjectView project={project.state.value} onChanged={project.refresh} />
+      <ProjectView
+        project={project.state.value}
+        refreshError={project.refreshError}
+        onChanged={project.refresh}
+      />
     );
   }
   if (project.state.kind === 'error' && project.state.status === 404) {
@@ -77,9 +82,11 @@ function ProjectDetail({ projectId }: { projectId: string }) {
 
 function ProjectView({
   project,
+  refreshError,
   onChanged,
 }: {
   project: Project;
+  refreshError: string | null;
   onChanged: () => void;
 }) {
   const navigate = useNavigate();
@@ -94,6 +101,7 @@ function ProjectView({
   const [problem, setProblem] = useState<string | null>(null);
   // Rebuilds the open tab after a task is added from the header.
   const [added, setAdded] = useState(0);
+  const [addedTask, setAddedTask] = useState<Task>();
   const archived = project.status === 'archived';
   const tab = readChoice(params, 'tab', tabIds, 'overview');
 
@@ -172,6 +180,7 @@ function ProjectView({
         {announcement}
       </p>
       {problem && <FormAlert>{problem}</FormAlert>}
+      <StaleNotice message={refreshError} onRetry={onChanged} />
       <p className={project.description ? 'description' : 'muted'}>
         {project.description ?? 'No description'}
       </p>
@@ -188,11 +197,12 @@ function ProjectView({
         ]}
         selected={tab}
         // Each tab starts with its own filters, so only the tab stays in the address.
-        onSelect={(next) =>
+        onSelect={(next) => {
+          setAddedTask(undefined);
           setParams(next === 'overview' ? {} : { tab: next }, {
             replace: true,
-          })
-        }
+          });
+        }}
       >
         <div key={`${tab} ${added}`}>
           {tab === 'overview' && <ProjectOverview project={project} />}
@@ -202,6 +212,7 @@ function ProjectView({
           {tab === 'tasks' && (
             <TaskBrowser
               project={{ id: project.id, name: project.name, taskCount }}
+              addedTask={addedTask}
               onChanged={onChanged}
               announce={announce}
             />
@@ -217,6 +228,7 @@ function ProjectView({
         onSaved={(task) => {
           setAdding(false);
           announce(`${task.key} added.`);
+          setAddedTask(task);
           setAdded((count) => count + 1);
           onChanged();
         }}

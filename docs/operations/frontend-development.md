@@ -121,7 +121,7 @@ const { state, lastValue, reload, refresh } = useApiResource(key, load);
 
 - `key` names what is loaded, for example the list request as text. A new key starts a new load and aborts the previous one. `load` is given an `AbortSignal`, and may be a new function on every render.
 - `state` is `loading`, `success` with a value, or `error` with a message and HTTP status. Loading is derived: it lasts until the stored answer belongs to the current key.
-- `reload` loads again and shows loading, for a retry. `refresh` loads again and keeps the content, after a change, so that focus is not lost.
+- `reload` loads again and shows loading, for a retry. `refresh` loads again and keeps the content, after a change, so that focus is not lost. If a refresh fails, the content stays and `refreshError` says why, for `StaleNotice` to show with a way to try again. A 404 is the exception: the record is gone, so the state is that error.
 - `lastValue` is the last value loaded for any key, which keeps paging controls in place while the next page loads.
 - There is no cache. Changes are plain `async` calls with their own pending state.
 
@@ -137,11 +137,13 @@ The task form offers active projects and the task's current project, even if tha
 
 The project page's tabs (`?tab=`) are Overview, Board, Tasks and Timeline. The Tasks tab and the Tasks page are the same component, `TaskBrowser`. Columns are a list of definitions, so that the table can be changed without rewriting it.
 
+What is being typed in a task's comments is kept by `TaskActivity`, so that changing between its tabs does not lose it. An edit keeps the version of the comment it started from: if the comment has changed since, the newer text is shown beside the edit, which cannot be saved over it.
+
 A task's status changes only through `MoveControls` or by dragging a card on the board. Both use the `moves` that came with the task, and neither decides for itself what is allowed. Dragging is a shortcut: every move is also on a button.
 
 The full task page is inside the application shell, with breadcrumbs above the task's title. `app/FocusOnNavigation.tsx` moves focus to the new page's `main` after any navigation.
 
-On the Tasks page, project pages and the task page, a confirmation of a change (a task created, saved or moved, a comment added, a project archived) goes to a visually hidden `role="status"` region, so it is announced but not shown: what changed is already on the page. A message is shown when the page gives no other sign, such as the link copied by Share, a problem, or a card dropped on a column it cannot move to. The Projects page shows its messages.
+On the Tasks page, project pages and the task page, a confirmation of a change (a task created, saved or moved, a comment added, a project archived) goes to a visually hidden `role="status"` region, so it is announced but not shown: what changed is already on the page. A message is shown when the page gives no other sign, such as the link copied by Share, a problem, a card dropped on a column it cannot move to, or a new task that the filters or page leave out of the table. The Projects page shows its messages.
 
 ## Styling
 
@@ -172,6 +174,7 @@ Shared components in `shared/ui/`. Each component imports its own stylesheet.
 | `Dialog` | A modal built on the native `dialog` element. |
 | `ConfirmDialog` | Confirmation of a destructive action, with focus starting on Cancel, a pending state and an error. |
 | `FormAlert` | A problem announced with `role="alert"`, with an icon as well as colour. |
+| `StaleNotice` | Says that the content may be out of date because a refresh failed, and offers to try again. |
 | `SearchForm` | A `search` landmark with a labelled field, run on submit and clearable. |
 | `Pagination` | Previous, Next and "Page X of Y". The buttons stay focusable at the ends, marked `aria-disabled`. |
 | `StatusBadge` | A status in words, with an icon. |

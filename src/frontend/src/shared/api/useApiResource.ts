@@ -13,6 +13,11 @@ export interface ApiResource<T> {
    * in place while the next page loads.
    */
   lastValue: T | undefined;
+  /**
+   * Why the last refresh failed, while the content from before it is still shown. A 404 is not kept here: the
+   * record is gone, so the state is that error.
+   */
+  refreshError: string | null;
   /** Loads again and shows loading, for a retry after a failure. */
   reload: () => void;
   /** Loads again while the current content stays on screen, after a change to the data. */
@@ -33,6 +38,7 @@ export function useApiResource<T>(
   const [answer, setAnswer] = useState<{
     request: string;
     state: ResourceState<T>;
+    refreshError: string | null;
   } | null>(null);
   const [lastValue, setLastValue] = useState<T>();
   const request = `${attempt} ${key}`;
@@ -45,22 +51,31 @@ export function useApiResource<T>(
     run(controller.signal).then(
       (value) => {
         if (controller.signal.aborted) return;
-        setAnswer({ request, state: { kind: 'success', value } });
+        setAnswer({
+          request,
+          state: { kind: 'success', value },
+          refreshError: null,
+        });
         setLastValue(() => value);
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
-        setAnswer({
-          request,
-          state: {
-            kind: 'error',
-            message:
-              error instanceof Error
-                ? error.message
-                : 'The data could not be loaded.',
-            status: error instanceof ApiError ? error.status : null,
-          },
-        });
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'The data could not be loaded.';
+        const status = error instanceof ApiError ? error.status : null;
+        setAnswer((previous) =>
+          previous?.request === request &&
+          previous.state.kind === 'success' &&
+          status !== 404
+            ? { ...previous, refreshError: message }
+            : {
+                request,
+                state: { kind: 'error', message, status },
+                refreshError: null,
+              },
+        );
       },
     );
     return () => controller.abort();
@@ -72,6 +87,7 @@ export function useApiResource<T>(
   return {
     state: answer?.request === request ? answer.state : { kind: 'loading' },
     lastValue,
+    refreshError: answer?.request === request ? answer.refreshError : null,
     reload,
     refresh,
   };

@@ -6,6 +6,7 @@ import { Button } from '../../shared/ui/Button';
 import { ConfirmDialog } from '../../shared/ui/ConfirmDialog';
 import { FormAlert } from '../../shared/ui/FormAlert';
 import { LoadingState } from '../../shared/ui/LoadingState';
+import { StaleNotice } from '../../shared/ui/StaleNotice';
 import { useAnnouncement } from '../../shared/useAnnouncement';
 import { deleteTask, getTask, type Task } from './api';
 import { MoveControls } from './MoveControls';
@@ -46,7 +47,14 @@ function TaskScreen({ taskId }: { taskId: string }) {
   const back = useReturnPath(task);
 
   if (task) {
-    return <TaskView task={task} back={back} onChanged={resource.refresh} />;
+    return (
+      <TaskView
+        task={task}
+        back={back}
+        refreshError={resource.refreshError}
+        onChanged={resource.refresh}
+      />
+    );
   }
 
   return (
@@ -85,10 +93,12 @@ function TaskScreen({ taskId }: { taskId: string }) {
 function TaskView({
   task,
   back,
+  refreshError,
   onChanged,
 }: {
   task: Task;
   back: string;
+  refreshError: string | null;
   onChanged: () => void;
 }) {
   const navigate = useNavigate();
@@ -173,6 +183,7 @@ function TaskView({
           {shared}
         </p>
         {problem && <FormAlert>{problem}</FormAlert>}
+        <StaleNotice message={refreshError} onRetry={onChanged} />
         <section className="task-section" aria-labelledby="description-title">
           <h2 id="description-title">Description</h2>
           <p className={task.description ? 'description' : 'muted'}>
