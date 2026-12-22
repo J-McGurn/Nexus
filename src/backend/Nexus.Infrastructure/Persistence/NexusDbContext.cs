@@ -27,6 +27,12 @@ public sealed class NexusDbContext(DbContextOptions<NexusDbContext> options, ICu
 
     public DbSet<TaskItem> Tasks => Set<TaskItem>();
 
+    public DbSet<TaskKeySpace> TaskKeySpaces => Set<TaskKeySpace>();
+
+    public DbSet<TaskHistoryEntry> TaskHistory => Set<TaskHistoryEntry>();
+
+    public DbSet<TaskComment> TaskComments => Set<TaskComment>();
+
     // Read by the query filter for every query this context instance runs. It is null when there is no
     // authenticated user, and then no owned row matches, so anonymous and background contexts see nothing.
     private Guid? CurrentUserId => currentUser.UserId;
@@ -105,6 +111,11 @@ public sealed class NexusDbContext(DbContextOptions<NexusDbContext> options, ICu
             if (entry.State is EntityState.Unchanged or EntityState.Detached)
             {
                 continue;
+            }
+
+            if (entry.Entity is IAppendOnly && entry.State is EntityState.Modified or EntityState.Deleted)
+            {
+                throw new InvalidOperationException("A record that is only ever added cannot be changed or deleted.");
             }
 
             var userId = currentUser.GetRequiredUserId();

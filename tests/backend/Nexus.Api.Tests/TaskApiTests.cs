@@ -23,7 +23,9 @@ public sealed class TaskApiTests : IDisposable
             title = "  Write the brief ",
             id = chosen,
             ownerId = Guid.NewGuid(),
-            status = "completed",
+            status = "done",
+            key = "ZZZ-99",
+            keyNumber = 99,
             completedUtc = "2001-01-01T00:00:00Z",
         });
         var task = await response.ReadAsync<TaskDto>(HttpStatusCode.Created);
@@ -31,27 +33,30 @@ public sealed class TaskApiTests : IDisposable
         Assert.Equal($"{TasksPath}/{task.Id}", response.Headers.Location?.OriginalString);
         Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.NotEqual(chosen, task.Id);
-        Assert.Equal(("Write the brief", "open", "none"), (task.Title, task.Status, task.Priority));
+        Assert.Equal(("TASK-1", "Write the brief", "toDo", 3), (task.Key, task.Title, task.Status, task.Priority));
         Assert.Null(task.Description);
         Assert.Null(task.DueDate);
+        Assert.Null(task.StartDate);
         Assert.Null(task.ProjectId);
-        Assert.Null(task.ProjectName);
         Assert.Null(task.CompletedUtc);
+        Assert.Null(task.StatusReason);
         Assert.Equal(userId, await Sql.ScalarAsync("""SELECT "OwnerId" FROM "Tasks" WHERE "Id" = $1""", task.Id));
         Assert.Equal(task, await client.GetTaskAsync(task.Id));
     }
 
     [Fact]
-    public async Task Every_field_round_trips_including_the_project_name_and_a_date_only_due_date()
+    public async Task Every_field_round_trips_including_the_project_name_and_date_only_dates()
     {
         var (client, _) = await _factory.NewUserAsync();
         var project = await client.CreateProjectAsync("Kitchen");
 
-        var task = await client.CreateTaskAsync("Order tiles", project.Id, "high", "2028-02-29", "Line one\nLine two");
+        var task = await client.CreateTaskAsync("Order tiles", project.Id, 1, "2028-02-29", "Line one\nLine two", "2028-02-01");
         var json = await (await client.GetAsync($"{TasksPath}/{task.Id}")).ReadAsync<JsonElement>();
 
-        Assert.Equal(("high", new DateOnly(2028, 2, 29), "Kitchen"), (task.Priority, task.DueDate!.Value, task.ProjectName));
+        Assert.Equal((1, new DateOnly(2028, 2, 29), new DateOnly(2028, 2, 1), "Kitchen", "KIT-1"),
+            (task.Priority, task.DueDate!.Value, task.StartDate!.Value, task.ProjectName, task.Key));
         Assert.Equal("2028-02-29", json.GetProperty("dueDate").GetString());
+        Assert.Equal(1, json.GetProperty("priority").GetInt32());
         Assert.Equal("Line one\nLine two", task.Description);
     }
 
@@ -59,18 +64,18 @@ public sealed class TaskApiTests : IDisposable
     [InlineData("""{}""", "title")]
     [InlineData("""{"title":" "}""", "title")]
     [InlineData("""{"title":"a\u0000"}""", "title")]
-    [InlineData("""{"title":"t","priority":"urgent"}""", "priority")]
-    [InlineData("""{"title":"t","priority":"High"}""", "priority")]
-    [InlineData("""{"title":"t","priority":"3"}""", "priority")]
+    [InlineData("""{"title":"t","priority":0}""", "priority")]
+    [InlineData("""{"title":"t","priority":6}""", "priority")]
     [InlineData("""{"title":"t","dueDate":"2026-02-30"}""", "dueDate")]
     [InlineData("""{"title":"t","dueDate":"tomorrow"}""", "dueDate")]
     [InlineData("""{"title":"t","dueDate":""}""", "dueDate")]
-    [InlineData("""{"title":"t","dueDate":"1999-12-31"}""", "dueDate")]
     [InlineData("""{"title":"t","dueDate":"2101-01-01"}""", "dueDate")]
+    [InlineData("""{"title":"t","startDate":"1999-12-31"}""", "startDate")]
+    [InlineData("""{"title":"t","startDate":"2027-01-02","dueDate":"2027-01-01"}""", "startDate")]
     [InlineData("""{"title":"t","projectId":"abc"}""", "projectId")]
     [InlineData("""{"title":"t","projectId":""}""", "projectId")]
     [InlineData("""{"title":"t","projectId":"00000000-0000-0000-0000-000000000000"}""", "projectId")]
-    public async Task An_invalid_value_is_a_400_keyed_by_the_field(string json, string field)
+    public async Task An_invalid_value_is_a_400_keyed_by_the_field_and_uses_no_key(string json, string field)
     {
         var (client, _) = await _factory.NewUserAsync();
 
@@ -78,51 +83,48 @@ public sealed class TaskApiTests : IDisposable
 
         Assert.Equal([field], (await response.ErrorsAsync()).Keys);
         Assert.Equal(0, (await client.ListTasksAsync()).TotalCount);
+        Assert.Equal("TASK-1", (await client.CreateTaskAsync("next")).Key);
     }
 
     [Fact]
-    public async Task Lengths_are_enforced_at_the_boundary_and_all_problems_come_in_one_answer()
+    public async Task A_priority_that_is_not_a_number_is_a_400()
     {
         var (client, _) = await _factory.NewUserAsync();
 
-        await client.CreateTaskAsync(new string('t', 200), description: new string('d', 4000));
-        var response = await client.PostAsync(TasksPath, new
-        {
-            title = new string('t', 201),
-            description = new string('d', 4001),
-            priority = "x",
-            dueDate = "x",
-            projectId = "x",
-        });
+        var response = await client.PostAsync(TasksPath, new { title = "t", priority = "high" });
 
-        Assert.Equal(["description", "dueDate", "priority", "projectId", "title"],
-            (await response.ErrorsAsync()).Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
-    public async Task Put_replaces_every_field_and_an_omitted_optional_field_is_cleared()
+    public async Task Put_replaces_every_field_and_an_omitted_optional_field_is_cleared_or_defaulted()
     {
         var (client, _) = await _factory.NewUserAsync();
         var first = await client.CreateProjectAsync("First");
         var second = await client.CreateProjectAsync("Second");
-        var created = await client.CreateTaskAsync("Before", first.Id, "low", "2027-03-01", "Text");
+        var created = await client.CreateTaskAsync("Before", first.Id, 4, "2027-03-01", "Text", "2027-02-01");
 
         var moved = await (await client.PutAsync($"{TasksPath}/{created.Id}", new
         {
             title = "After",
             description = "New",
             projectId = second.Id,
-            priority = "medium",
+            priority = 2,
             dueDate = "2027-04-01",
+            startDate = "2027-03-15",
             version = created.Version,
         })).ReadAsync<TaskDto>();
-        Assert.Equal(("After", "New", "Second", "medium", new DateOnly(2027, 4, 1)),
-            (moved.Title, moved.Description, moved.ProjectName, moved.Priority, moved.DueDate!.Value));
+        Assert.Equal(("After", "New", "Second", 2, new DateOnly(2027, 4, 1), new DateOnly(2027, 3, 15)),
+            (moved.Title, moved.Description, moved.ProjectName, moved.Priority, moved.DueDate!.Value, moved.StartDate!.Value));
+        // The key names where the task was created, and never changes.
+        Assert.Equal(("FIR-1", "FIR-1"), (created.Key, moved.Key));
         Assert.NotEqual(created.Version, moved.Version);
 
         var cleared = await (await client.PutAsync($"{TasksPath}/{created.Id}", new { title = "After", version = moved.Version }))
             .ReadAsync<TaskDto>();
-        Assert.Equal((null, null, "none", (DateOnly?)null), (cleared.Description, cleared.ProjectId, cleared.Priority, cleared.DueDate));
+        Assert.Equal((null, null, 3, (DateOnly?)null, (DateOnly?)null),
+            (cleared.Description, cleared.ProjectId, cleared.Priority, cleared.DueDate, cleared.StartDate));
+        Assert.Equal("FIR-1", cleared.Key);
     }
 
     [Fact]
@@ -130,88 +132,62 @@ public sealed class TaskApiTests : IDisposable
     {
         var (client, _) = await _factory.NewUserAsync();
         var created = await client.CreateTaskAsync("Name");
-        var completed = await client.CompleteTaskAsync(created.Id);
+        var started = await client.MoveTaskAsync(created.Id, "start");
 
         var response = await client.PutAsync($"{TasksPath}/{created.Id}", new { title = "Mine", version = created.Version });
 
         var problem = await response.ReadAsync<JsonElement>(HttpStatusCode.Conflict);
         Assert.Equal("concurrency_conflict", problem.GetProperty("code").GetString());
-        Assert.Equal(completed, await client.GetTaskAsync(created.Id));
+        Assert.Equal(started, await client.GetTaskAsync(created.Id));
     }
 
     [Fact]
-    public async Task Complete_and_reopen_are_idempotent_need_no_version_and_keep_the_completion_time()
-    {
-        var (client, _) = await _factory.NewUserAsync();
-        var created = await client.CreateTaskAsync("Name");
-
-        async Task<TaskDto> Act(string action) =>
-            await (await client.PostAsync($"{TasksPath}/{created.Id}/{action}")).ReadAsync<TaskDto>();
-
-        Assert.Equal(created, await Act("reopen"));
-        var completed = await Act("complete");
-        Assert.Equal("completed", completed.Status);
-        Assert.Equal(completed.UpdatedUtc, completed.CompletedUtc);
-        Assert.Equal(completed, await Act("complete"));
-
-        var reopened = await Act("reopen");
-        Assert.Equal(("open", null), (reopened.Status, reopened.CompletedUtc));
-        Assert.NotEqual(created.Version, reopened.Version);
-    }
-
-    [Fact]
-    public async Task A_task_of_an_archived_project_stays_fully_manageable_and_a_task_can_be_linked_to_one()
-    {
-        var (client, _) = await _factory.NewUserAsync();
-        var project = await client.CreateProjectAsync("Shelved");
-        var existing = await client.CreateTaskAsync("Existing", project.Id);
-        await client.PostAsync($"{ProjectsPath}/{project.Id}/archive");
-
-        var added = await client.CreateTaskAsync("Added later", project.Id);
-        Assert.Equal("completed", (await client.CompleteTaskAsync(existing.Id)).Status);
-        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync($"{TasksPath}/{existing.Id}/reopen")).StatusCode);
-        Assert.Equal(2, (await client.ListTasksAsync($"?projectId={project.Id}")).TotalCount);
-        Assert.Equal(HttpStatusCode.OK,
-            (await client.PutAsync($"{TasksPath}/{added.Id}", new { title = "Renamed", projectId = project.Id, version = added.Version })).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{TasksPath}/{added.Id}")).StatusCode);
-    }
-
-    [Fact]
-    public async Task The_list_filters_by_status_and_project_and_shows_all_statuses_newest_first_by_default()
+    public async Task The_list_filters_by_status_and_project()
     {
         var (client, _) = await _factory.NewUserAsync();
         var project = await client.CreateProjectAsync("Project");
-        var loose = await client.CreateTaskAsync("Loose");
-        var linked = await client.CreateTaskAsync("Linked", project.Id);
-        var done = await client.CreateTaskAsync("Done", project.Id);
-        await client.CompleteTaskAsync(done.Id);
+        await client.CreateTaskAsync("todo");
+        await client.MoveTaskAsync((await client.CreateTaskAsync("doing", project.Id)).Id, "start");
+        await client.MoveTaskAsync((await client.CreateTaskAsync("blocked", project.Id)).Id, "block", "why");
+        await client.CompleteTaskAsync((await client.CreateTaskAsync("done", project.Id)).Id);
+        await client.MoveTaskAsync((await client.CreateTaskAsync("cancelled")).Id, "cancel", "why");
 
-        async Task<Guid[]> Ids(string query) => [.. (await client.ListTasksAsync(query)).Items.Select(t => t.Id)];
+        async Task<string> Titles(string query) =>
+            string.Join(',', (await client.ListTasksAsync(query)).Items.Select(t => t.Title).Order(StringComparer.Ordinal));
 
-        Assert.Equal([done.Id, linked.Id, loose.Id], await Ids(""));
-        Assert.Equal([done.Id, linked.Id, loose.Id], await Ids("?status=all"));
-        Assert.Equal([linked.Id, loose.Id], await Ids("?status=open"));
-        Assert.Equal([done.Id], await Ids("?status=completed"));
-        Assert.Equal([done.Id, linked.Id], await Ids($"?projectId={project.Id}"));
-        Assert.Equal([linked.Id], await Ids($"?projectId={project.Id}&status=open"));
-        Assert.Equal([loose.Id], await Ids("?projectId=none"));
-        Assert.Empty(await Ids($"?projectId={Guid.NewGuid()}"));
+        Assert.Equal("blocked,cancelled,doing,done,todo", await Titles(""));
+        Assert.Equal("blocked,cancelled,doing,done,todo", await Titles("?status=all"));
+        Assert.Equal("blocked,doing,todo", await Titles("?status=open"));
+        Assert.Equal("todo", await Titles("?status=toDo"));
+        Assert.Equal("doing", await Titles("?status=inProgress"));
+        Assert.Equal("blocked", await Titles("?status=blocked"));
+        Assert.Equal("done", await Titles("?status=done"));
+        Assert.Equal("cancelled", await Titles("?status=cancelled"));
+        Assert.Equal("cancelled,done", await Titles("?status=done,cancelled"));
+        Assert.Equal("blocked,doing,done", await Titles($"?projectId={project.Id}"));
+        Assert.Equal("blocked,doing", await Titles($"?projectId={project.Id}&status=open"));
+        Assert.Equal("cancelled,todo", await Titles("?projectId=none"));
+        Assert.Equal("", await Titles($"?projectId={Guid.NewGuid()}"));
     }
 
     [Theory]
-    [InlineData("?status=done", "status")]
+    [InlineData("?status=completed", "status")]
+    [InlineData("?status=toDo,nope", "status")]
     [InlineData("?projectId=abc", "projectId")]
     [InlineData("?projectId=", "projectId")]
-    [InlineData("?priority=urgent", "priority")]
+    [InlineData("?priority=0", "priority")]
+    [InlineData("?priority=high", "priority")]
     [InlineData("?due=soon", "due")]
     [InlineData("?today=yesterday", "today")]
     [InlineData("?sort=name", "sort")]
+    [InlineData("?sort=default1", "sort")]
     [InlineData("?direction=DESC", "direction")]
     [InlineData("?page=0", "page")]
     [InlineData("?pageSize=201", "pageSize")]
     [InlineData("?due=today", "today")]
     [InlineData("?due=overdue", "today")]
     [InlineData("?due=upcoming", "today")]
+    [InlineData("?due=attention", "today")]
     [InlineData("?due=today&today=2001-01-01", "today")]
     public async Task A_bad_query_value_is_a_400_on_that_field(string query, string field)
     {
@@ -223,19 +199,30 @@ public sealed class TaskApiTests : IDisposable
     }
 
     [Fact]
-    public async Task Deleting_answers_204_and_afterwards_the_task_is_404_on_every_route()
+    public async Task Deleting_answers_204_and_afterwards_the_task_is_404_on_every_route_and_its_records_are_gone()
     {
         var (client, _) = await _factory.NewUserAsync();
         var created = await client.CreateTaskAsync("Name");
+        await client.PostAsync($"{TasksPath}/{created.Id}/comments", new { text = "note" });
 
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"{TasksPath}/{created.Id}")).StatusCode);
 
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{TasksPath}/{created.Id}")).StatusCode);
+        foreach (var path in new[] { "", "/history", "/feed", "/comments" })
+        {
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"{TasksPath}/{created.Id}{path}")).StatusCode);
+        }
+
         Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"{TasksPath}/{created.Id}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync($"{TasksPath}/{created.Id}/complete")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync($"{TasksPath}/{created.Id}/reopen")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.PostAsync($"{TasksPath}/{created.Id}/moves", new { move = "start" })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await client.PostAsync($"{TasksPath}/{created.Id}/comments", new { text = "x" })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,
             (await client.PutAsync($"{TasksPath}/{created.Id}", new { title = "x", version = "1" })).StatusCode);
+        Assert.Equal(0L, await Sql.ScalarAsync("""SELECT count(*) FROM "TaskHistory" WHERE "TaskId" = $1""", created.Id));
+        Assert.Equal(0L, await Sql.ScalarAsync("""SELECT count(*) FROM "TaskComments" WHERE "TaskId" = $1""", created.Id));
+        // A number is never reused.
+        Assert.Equal("TASK-2", (await client.CreateTaskAsync("next")).Key);
     }
 
     [Theory]
@@ -244,8 +231,13 @@ public sealed class TaskApiTests : IDisposable
     [InlineData("GET", "/{id}")]
     [InlineData("PUT", "/{id}")]
     [InlineData("DELETE", "/{id}")]
-    [InlineData("POST", "/{id}/complete")]
-    [InlineData("POST", "/{id}/reopen")]
+    [InlineData("POST", "/{id}/moves")]
+    [InlineData("GET", "/{id}/history")]
+    [InlineData("GET", "/{id}/feed")]
+    [InlineData("GET", "/{id}/comments")]
+    [InlineData("POST", "/{id}/comments")]
+    [InlineData("PUT", "/{id}/comments/{id}")]
+    [InlineData("DELETE", "/{id}/comments/{id}")]
     public async Task Every_route_needs_a_session(string method, string path)
     {
         using var client = _factory.CreateTestClient();

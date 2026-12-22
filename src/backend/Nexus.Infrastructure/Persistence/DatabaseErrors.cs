@@ -10,6 +10,12 @@ internal static class DatabaseErrors
     /// that does not exist reports 23503. Deleting a record that is still referenced through <c>ON DELETE RESTRICT</c>
     /// reports 23001 on PostgreSQL 18.
     /// </summary>
+    public static bool IsUniqueViolation(Exception exception) =>
+        (exception is DbUpdateException ? exception.InnerException : exception) is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+        };
+
     public static bool IsForeignKeyViolation(Exception exception) =>
         (exception is DbUpdateException ? exception.InnerException : exception) is PostgresException
         {

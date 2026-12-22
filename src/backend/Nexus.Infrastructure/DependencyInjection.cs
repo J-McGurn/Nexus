@@ -38,6 +38,8 @@ public static class DependencyInjection
         services.AddScoped<IUserPreferencesService, UserPreferencesService>();
         services.AddScoped<IProjectService, ProjectService>();
         services.AddScoped<ITaskService, TaskService>();
+        services.AddScoped<ITaskKeys, TaskKeys>();
+        services.AddScoped<ITaskActivityService, TaskActivityService>();
 
         services.AddHealthChecks()
             .AddDbContextCheck<NexusDbContext>(DatabaseHealthCheckName, customTestQuery: CheckDatabaseAsync);

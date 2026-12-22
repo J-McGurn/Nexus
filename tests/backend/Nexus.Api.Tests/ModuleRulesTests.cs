@@ -22,7 +22,7 @@ public class ProjectEntityTests
     {
         var owner = Guid.NewGuid();
 
-        var project = Project.Create(owner, "Name", "Text", Start);
+        var project = Project.Create(owner, "Name", "Text", "NAM", Start);
 
         Assert.NotEqual(Guid.Empty, project.Id);
         Assert.Equal(owner, project.OwnerId);
@@ -36,31 +36,35 @@ public class ProjectEntityTests
     {
         var owner = Guid.NewGuid();
 
-        Assert.Throws<ArgumentException>(() => Project.Create(Guid.Empty, "Name", null, Start));
-        Assert.Throws<ArgumentException>(() => Project.Create(owner, "  ", null, Start));
-        Assert.Throws<ArgumentException>(() => Project.Create(owner, new string('a', 121), null, Start));
-        Assert.Throws<ArgumentException>(() => Project.Create(owner, "Name", new string('a', 2001), Start));
-        Assert.NotNull(Project.Create(owner, new string('a', 120), new string('b', 2000), Start));
+        Assert.Throws<ArgumentException>(() => Project.Create(Guid.Empty, "Name", null, "NAM", Start));
+        Assert.Throws<ArgumentException>(() => Project.Create(owner, "  ", null, "NAM", Start));
+        Assert.Throws<ArgumentException>(() => Project.Create(owner, new string('a', 121), null, "NAM", Start));
+        Assert.Throws<ArgumentException>(() => Project.Create(owner, "Name", new string('a', 2001), "NAM", Start));
+        Assert.Throws<ArgumentException>(() => Project.Create(owner, "Name", null, "n", Start));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Project.Create(owner, "Name", null, "NAM", Start, new DateOnly(1999, 1, 1)));
+        Assert.NotNull(Project.Create(owner, new string('a', 120), new string('b', 2000), "NAM", Start));
     }
 
     [Fact]
     public void Update_changes_the_timestamp_only_when_something_changes()
     {
-        var project = Project.Create(Guid.NewGuid(), "Name", null, Start);
+        var project = Project.Create(Guid.NewGuid(), "Name", null, "NAM", Start);
 
-        Assert.False(project.Update("Name", null, Later));
+        Assert.False(project.Update("Name", null, "NAM", Later));
         Assert.Equal(Start, project.UpdatedUtc);
 
-        Assert.True(project.Update("Name", "Now described", Later));
+        Assert.True(project.Update("Name", "Now described", "NAM", Later));
         Assert.Equal(Later, project.UpdatedUtc);
         Assert.Equal(Start, project.CreatedUtc);
-        Assert.Throws<ArgumentException>(() => project.Update(" ", null, Later));
+        Assert.Throws<ArgumentException>(() => project.Update(" ", null, "NAM", Later));
+        Assert.True(project.Update("Name", "Now described", "NEW", Later));
+        Assert.True(project.Update("Name", "Now described", "NEW", Later, new DateOnly(2027, 1, 1)));
     }
 
     [Fact]
     public void Archive_and_unarchive_keep_the_archive_time_in_step_with_the_status_and_are_idempotent()
     {
-        var project = Project.Create(Guid.NewGuid(), "Name", null, Start);
+        var project = Project.Create(Guid.NewGuid(), "Name", null, "NAM", Start);
 
         Assert.False(project.Unarchive(Later));
         Assert.Equal(Start, project.UpdatedUtc);
@@ -82,68 +86,276 @@ public class TaskItemEntityTests
     private static readonly DateTimeOffset Later = Start.AddHours(1);
 
     private static TaskItem NewTask(Guid? projectId = null) =>
-        TaskItem.Create(Guid.NewGuid(), projectId, "Title", null, TaskPriority.None, null, Start);
+        TaskItem.Create(Guid.NewGuid(), projectId, "WEB", 3, "Title", null, TaskPriorities.Default, null, Start);
+
+    private static TaskItem In(TaskItemStatus status, TaskItemStatus beforeBlock = TaskItemStatus.ToDo)
+    {
+        var task = NewTask();
+        if (status == TaskItemStatus.InProgress || (status == TaskItemStatus.Blocked && beforeBlock == TaskItemStatus.InProgress)
+            || status == TaskItemStatus.Done)
+        {
+            task.Move(TaskMove.Start, null, Start);
+        }
+
+        if (status == TaskItemStatus.Done)
+        {
+            task.Move(TaskMove.Complete, null, Start);
+        }
+
+        if (status == TaskItemStatus.Blocked)
+        {
+            task.Move(TaskMove.Block, "Waiting", Start);
+        }
+
+        if (status == TaskItemStatus.Cancelled)
+        {
+            task.Move(TaskMove.Cancel, "Not needed", Start);
+        }
+
+        Assert.Equal(status, task.Status);
+        return task;
+    }
 
     [Fact]
-    public void A_new_task_is_open_and_keeps_what_it_was_given()
+    public void A_new_task_is_to_do_with_a_key_and_what_it_was_given()
     {
         var project = Guid.NewGuid();
-        var due = new DateOnly(2027, 1, 1);
+        var due = new DateOnly(2027, 1, 9);
+        var start = new DateOnly(2027, 1, 1);
 
-        var task = TaskItem.Create(Guid.NewGuid(), project, "Title", "Text", TaskPriority.High, due, Start);
+        var task = TaskItem.Create(Guid.NewGuid(), project, "WEB", 3, "Title", "Text", 1, due, Start, start);
 
-        Assert.Equal((TaskItemStatus.Open, TaskPriority.High, (DateOnly?)due, (Guid?)project),
-            (task.Status, task.Priority, task.DueDate, task.ProjectId));
+        Assert.Equal((TaskItemStatus.ToDo, 1, (DateOnly?)due, (DateOnly?)start, (Guid?)project, "WEB-3"),
+            (task.Status, task.Priority, task.DueDate, task.StartDate, task.ProjectId, task.Key));
         Assert.Null(task.CompletedUtc);
+        Assert.Null(task.StatusReason);
     }
 
     [Fact]
     public void The_factory_refuses_invalid_values()
     {
         var owner = Guid.NewGuid();
+        TaskItem Create(
+            Guid? by = null, Guid? project = null, string prefix = "WEB", int number = 1, string title = "T",
+            string? description = null, int priority = 3, DateOnly? due = null, DateOnly? start = null) =>
+            TaskItem.Create(by ?? owner, project, prefix, number, title, description, priority, due, Start, start);
 
-        Assert.Throws<ArgumentException>(() => TaskItem.Create(Guid.Empty, null, "T", null, TaskPriority.None, null, Start));
-        Assert.Throws<ArgumentException>(() => TaskItem.Create(owner, Guid.Empty, "T", null, TaskPriority.None, null, Start));
-        Assert.Throws<ArgumentException>(() => TaskItem.Create(owner, null, " ", null, TaskPriority.None, null, Start));
-        Assert.Throws<ArgumentException>(() => TaskItem.Create(owner, null, new string('a', 201), null, TaskPriority.None, null, Start));
-        Assert.Throws<ArgumentException>(() => TaskItem.Create(owner, null, "T", new string('a', 4001), TaskPriority.None, null, Start));
-        Assert.Throws<ArgumentOutOfRangeException>(() => TaskItem.Create(owner, null, "T", null, (TaskPriority)4, null, Start));
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => TaskItem.Create(owner, null, "T", null, TaskPriority.None, new DateOnly(1999, 12, 31), Start));
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => TaskItem.Create(owner, null, "T", null, TaskPriority.None, new DateOnly(2101, 1, 1), Start));
-        Assert.NotNull(TaskItem.Create(owner, null, "T", null, TaskPriority.None, new DateOnly(2000, 1, 1), Start));
-        Assert.NotNull(TaskItem.Create(owner, null, "T", null, TaskPriority.None, new DateOnly(2100, 12, 31), Start));
+        Assert.Throws<ArgumentException>(() => Create(by: Guid.Empty));
+        Assert.Throws<ArgumentException>(() => Create(project: Guid.Empty));
+        Assert.Throws<ArgumentException>(() => Create(prefix: " "));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Create(number: 0));
+        Assert.Throws<ArgumentException>(() => Create(title: " "));
+        Assert.Throws<ArgumentException>(() => Create(title: new string('a', 201)));
+        Assert.Throws<ArgumentException>(() => Create(description: new string('a', 4001)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Create(priority: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Create(priority: 6));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Create(due: new DateOnly(1999, 12, 31)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Create(due: new DateOnly(2101, 1, 1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Create(due: new DateOnly(2027, 1, 1), start: new DateOnly(2027, 1, 2)));
+        Assert.NotNull(Create(due: new DateOnly(2027, 1, 1), start: new DateOnly(2027, 1, 1), priority: 5));
+        Assert.NotNull(Create(start: new DateOnly(2027, 1, 1)));
+    }
+
+    // The table of section 7.3 of the workflow: what is offered in each status, and where.
+    [Theory]
+    [InlineData(TaskItemStatus.ToDo, TaskItemStatus.ToDo, "Start:Next>InProgress Block:More>Blocked! Cancel:More>Cancelled!")]
+    [InlineData(TaskItemStatus.InProgress, TaskItemStatus.ToDo, "Complete:Next>Done Return:Previous>ToDo Block:More>Blocked! Cancel:More>Cancelled!")]
+    [InlineData(TaskItemStatus.Blocked, TaskItemStatus.ToDo, "Unblock:Previous>ToDo Cancel:More>Cancelled!")]
+    [InlineData(TaskItemStatus.Blocked, TaskItemStatus.InProgress, "Unblock:Previous>InProgress Cancel:More>Cancelled!")]
+    [InlineData(TaskItemStatus.Done, TaskItemStatus.ToDo, "Reopen:Previous>InProgress")]
+    [InlineData(TaskItemStatus.Cancelled, TaskItemStatus.ToDo, "Reopen:Previous>ToDo")]
+    public void Each_status_allows_exactly_its_moves(TaskItemStatus status, TaskItemStatus beforeBlock, string expected)
+    {
+        var moves = string.Join(' ', In(status, beforeBlock).AllowedMoves()
+            .Select(m => $"{m.Move}:{m.Control}>{m.To}{(m.NeedsReason ? "!" : "")}"));
+
+        Assert.Equal(expected, moves);
+    }
+
+    [Theory]
+    [InlineData(TaskItemStatus.ToDo)]
+    [InlineData(TaskItemStatus.InProgress)]
+    [InlineData(TaskItemStatus.Blocked)]
+    [InlineData(TaskItemStatus.Done)]
+    [InlineData(TaskItemStatus.Cancelled)]
+    public void A_move_that_is_not_allowed_is_refused_and_changes_nothing(TaskItemStatus status)
+    {
+        foreach (var move in Enum.GetValues<TaskMove>())
+        {
+            var task = In(status);
+            if (task.AllowedMoves().Any(m => m.Move == move))
+            {
+                continue;
+            }
+
+            Assert.Null(task.Move(move, "reason", Later));
+            Assert.Equal((status, Start), (task.Status, task.UpdatedUtc));
+        }
+    }
+
+    [Theory]
+    [InlineData(TaskItemStatus.ToDo)]
+    [InlineData(TaskItemStatus.InProgress)]
+    public void Unblock_returns_to_the_status_before_the_block(TaskItemStatus before)
+    {
+        var task = In(TaskItemStatus.Blocked, before);
+        Assert.Equal(((TaskItemStatus?)before, "Waiting"), (task.StatusBeforeBlock, task.StatusReason));
+
+        var change = task.Move(TaskMove.Unblock, null, Later);
+
+        Assert.Equal((before, null, null), (task.Status, task.StatusBeforeBlock, task.StatusReason));
+        Assert.Equal((TaskItemStatus.Blocked, before), (change!.From, change.To));
     }
 
     [Fact]
-    public void Complete_and_reopen_keep_the_completion_time_in_step_with_the_status_and_are_idempotent()
+    public void Completion_time_and_reason_follow_the_status()
+    {
+        var task = In(TaskItemStatus.InProgress);
+        task.Move(TaskMove.Complete, "ignored", Later);
+        Assert.Equal(((DateTimeOffset?)Later, null), (task.CompletedUtc, task.StatusReason));
+
+        task.Move(TaskMove.Reopen, null, Later.AddHours(1));
+        Assert.Equal((TaskItemStatus.InProgress, null), (task.Status, task.CompletedUtc));
+
+        task.Move(TaskMove.Cancel, "Dropped", Later);
+        Assert.Equal("Dropped", task.StatusReason);
+        task.Move(TaskMove.Reopen, null, Later);
+        Assert.Equal((TaskItemStatus.ToDo, null), (task.Status, task.StatusReason));
+    }
+
+    [Theory]
+    [InlineData(TaskMove.Block)]
+    [InlineData(TaskMove.Cancel)]
+    public void Blocking_and_cancelling_need_a_reason(TaskMove move)
     {
         var task = NewTask();
 
-        Assert.False(task.Reopen(Later));
-        Assert.True(task.Complete(Later));
-        Assert.Equal((TaskItemStatus.Completed, (DateTimeOffset?)Later), (task.Status, task.CompletedUtc));
-        Assert.False(task.Complete(Later.AddDays(1)));
-        Assert.Equal(Later, task.UpdatedUtc);
-
-        Assert.True(task.Reopen(Later.AddDays(2)));
-        Assert.Equal(TaskItemStatus.Open, task.Status);
-        Assert.Null(task.CompletedUtc);
+        Assert.ThrowsAny<ArgumentException>(() => task.Move(move, null, Later));
+        Assert.ThrowsAny<ArgumentException>(() => task.Move(move, "  ", Later));
+        Assert.Throws<ArgumentException>(() => task.Move(move, new string('a', 501), Later));
+        Assert.Equal(TaskItemStatus.ToDo, task.Status);
     }
 
     [Fact]
-    public void Update_reports_a_change_to_any_editable_field_and_only_then_moves_the_timestamp()
+    public void Update_reports_each_changed_field_with_its_old_and_new_value()
     {
+        var project = Guid.NewGuid();
         var task = NewTask();
 
-        Assert.False(task.Update("Title", null, null, TaskPriority.None, null, Later));
+        Assert.Empty(task.Update("Title", null, null, 3, null, Later));
         Assert.Equal(Start, task.UpdatedUtc);
 
-        Assert.True(task.Update("Title", null, null, TaskPriority.Low, null, Later));
-        Assert.True(task.Update("Title", null, null, TaskPriority.Low, new DateOnly(2027, 1, 1), Later));
-        Assert.True(task.Update("Title", null, Guid.NewGuid(), TaskPriority.Low, new DateOnly(2027, 1, 1), Later));
+        var changes = task.Update("New", "Text", project, 1, new DateOnly(2027, 2, 2), Later, new DateOnly(2027, 2, 1));
+
+        Assert.Equal(
+            [
+                new(TaskField.Title, "Title", "New"),
+                new(TaskField.Description, null, "Text"),
+                new(TaskField.Priority, "3", "1"),
+                new(TaskField.StartDate, null, "2027-02-01"),
+                new(TaskField.DueDate, null, "2027-02-02"),
+                new TaskFieldChange(TaskField.Project, null, project.ToString()),
+            ],
+            changes);
         Assert.Equal(Later, task.UpdatedUtc);
+        Assert.Equal("WEB-3", task.Key);
+        Assert.Equal(new TaskFieldChange(TaskField.Project, project.ToString(), null), task.Unlink(Later));
+        Assert.Null(task.Unlink(Later));
+    }
+}
+
+public class ProjectKpiTests
+{
+    private static readonly DateOnly Today = new(2026, 12, 21);
+
+    private static KpiTask Due(TaskItemStatus status, int? days, int priority = 3) =>
+        new(status, priority, days is { } offset ? Today.AddDays(offset) : null);
+
+    private static string Describe(KpiTask[] tasks) =>
+        string.Join(" | ", ProjectKpis.Calculate(tasks, Today).Select(k => $"{k.Key}={k.Value} ({k.Detail})"));
+
+    [Fact]
+    public void The_figures_come_in_order_with_their_formats()
+    {
+        var figures = ProjectKpis.Calculate([], Today);
+
+        Assert.Equal(["progress", "overdue", "dueSoon"], figures.Select(k => k.Key));
+        Assert.Equal(["Progress", "Overdue", "Due in 7 days"], figures.Select(k => k.Title));
+        Assert.Equal([KpiFormat.Percent, KpiFormat.Count, KpiFormat.Count], figures.Select(k => k.Format));
+        Assert.Equal("progress=0 (No tasks yet) | overdue=0 (Nothing overdue) | dueSoon=0 (0 at P1 or P2)", Describe([]));
+    }
+
+    [Fact]
+    public void Progress_leaves_cancelled_tasks_out_of_both_counts()
+    {
+        KpiTask[] tasks = [Due(TaskItemStatus.Done, null), Due(TaskItemStatus.ToDo, null), Due(TaskItemStatus.Cancelled, -3)];
+
+        Assert.StartsWith("progress=50 (1 of 2 tasks done)", Describe(tasks));
+    }
+
+    [Fact]
+    public void Overdue_counts_open_tasks_before_today_and_says_how_old_the_oldest_is()
+    {
+        KpiTask[] tasks =
+        [
+            Due(TaskItemStatus.ToDo, -7),
+            Due(TaskItemStatus.Blocked, -1),
+            Due(TaskItemStatus.InProgress, 0),
+            Due(TaskItemStatus.Done, -30),
+            Due(TaskItemStatus.Cancelled, -30),
+        ];
+
+        Assert.Contains("overdue=2 (Oldest 7 days late)", Describe(tasks));
+        Assert.Contains("overdue=1 (Oldest 1 day late)", Describe([Due(TaskItemStatus.ToDo, -1)]));
+    }
+
+    [Fact]
+    public void Due_soon_counts_open_tasks_from_today_to_six_days_ahead()
+    {
+        KpiTask[] tasks =
+        [
+            Due(TaskItemStatus.ToDo, 0, priority: 1),
+            Due(TaskItemStatus.InProgress, 6, priority: 2),
+            Due(TaskItemStatus.Blocked, 3, priority: 3),
+            Due(TaskItemStatus.ToDo, 7, priority: 1),
+            Due(TaskItemStatus.ToDo, -1, priority: 1),
+            Due(TaskItemStatus.Done, 2, priority: 1),
+            Due(TaskItemStatus.ToDo, null, priority: 1),
+        ];
+
+        Assert.EndsWith("dueSoon=3 (2 at P1 or P2)", Describe(tasks));
+    }
+
+    [Theory]
+    [InlineData("Website relaunch", "WEB WR WEB2")]
+    [InlineData("Home", "HOM HOM2")]
+    [InlineData("  big red bus ", "BIG BRB BIG2")]
+    [InlineData("2027 plans", "PRJ PRJ2")]
+    [InlineData("X", "PRJ PRJ2")]
+    [InlineData("éàü", "PRJ PRJ2")]
+    [InlineData(null, "PRJ PRJ2")]
+    public void A_prefix_is_suggested_from_the_first_word_then_the_initials_then_numbers(string? name, string expected)
+    {
+        var candidates = KeyPrefixSuggestion.Candidates(name).Take(expected.Split(' ').Length).ToList();
+
+        Assert.Equal(expected, string.Join(' ', candidates));
+        Assert.All(candidates, c => Assert.True(TaskKeySpace.IsValidPrefix(c)));
+    }
+
+    [Theory]
+    [InlineData("WEB", true)]
+    [InlineData("A1", true)]
+    [InlineData("ABCDEFGHIJ", true)]
+    [InlineData("A", false)]
+    [InlineData("ABCDEFGHIJK", false)]
+    [InlineData("1AB", false)]
+    [InlineData("web", false)]
+    [InlineData("W-B", false)]
+    [InlineData("ÉB", false)]
+    [InlineData(null, false)]
+    public void A_prefix_is_capital_letters_and_digits_starting_with_a_letter(string? prefix, bool valid)
+    {
+        Assert.Equal(valid, TaskKeySpace.IsValidPrefix(prefix));
     }
 }
 
@@ -307,26 +519,40 @@ public class ServiceFoundationTests
     public void Project_rules_report_every_problem_and_return_normalised_values()
     {
         var errors = new ValidationErrors();
-        var (name, description) = ProjectRules.Validate(errors, "  Name  ", "   ");
+        var (name, description, prefix) = ProjectRules.Validate(errors, "  Name  ", "   ", " web ", null);
 
-        Assert.Equal(("Name", null), (name, description));
+        Assert.Equal(("Name", null, "WEB"), (name, description, prefix));
         Assert.False(errors.HasErrors);
 
-        ProjectRules.Validate(errors, "", new string('a', 2001));
-        Assert.Equal(["description", "name"], errors.ToDictionary().Keys.Order());
+        ProjectRules.Validate(errors, "", new string('a', 2001), "!", new DateOnly(1900, 1, 1));
+        Assert.Equal(["description", "keyPrefix", "name", "targetDate"], errors.ToDictionary().Keys.Order(StringComparer.Ordinal));
     }
 
     [Fact]
     public void Task_rules_report_every_problem_and_return_normalised_values()
     {
         var errors = new ValidationErrors();
-        var (title, description) = TaskRules.Validate(errors, "  Title  ", "  ", null, null);
+        var (title, description) = TaskRules.Validate(errors, "  Title  ", "  ", null, null, null);
 
         Assert.Equal(("Title", null), (title, description));
         Assert.False(errors.HasErrors);
 
-        TaskRules.Validate(errors, " ", new string('a', 4001), (TaskPriority)9, new DateOnly(1999, 1, 1));
-        Assert.Equal(["description", "dueDate", "priority", "title"], errors.ToDictionary().Keys.Order(StringComparer.Ordinal));
+        TaskRules.Validate(errors, " ", new string('a', 4001), 9, new DateOnly(1999, 1, 1), new DateOnly(2101, 1, 1));
+        Assert.Equal(["description", "dueDate", "priority", "startDate", "title"], errors.ToDictionary().Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(TaskMove.Block, "  why  ", "why", true)]
+    [InlineData(TaskMove.Cancel, "a\nb", "a\nb", true)]
+    [InlineData(TaskMove.Block, "  ", "", false)]
+    [InlineData(TaskMove.Cancel, null, "", false)]
+    [InlineData(TaskMove.Start, "ignored", null, true)]
+    public void A_reason_is_required_to_block_or_cancel_and_ignored_otherwise(TaskMove move, string? given, string? kept, bool valid)
+    {
+        var errors = new ValidationErrors();
+
+        Assert.Equal(kept, TaskRules.ValidateMove(errors, move, given));
+        Assert.Equal(valid, !errors.HasErrors);
     }
 
     [Theory]
@@ -339,8 +565,8 @@ public class ServiceFoundationTests
     {
         var server = new DateOnly(2026, 12, 31);
         var query = new TaskListQuery(
-            TaskStatusFilter.All, new TaskProjectFilter.Any(), new TaskPriorityFilter.Any(), TaskDueWindow.Today,
-            server.AddDays(offset), null, TaskSortField.Created, SortDirection.Descending, new PageRequest());
+            [], new TaskProjectFilter.Any(), null, TaskDueWindow.Today, server.AddDays(offset), null,
+            TaskSortField.Default, SortDirection.Ascending, new PageRequest());
 
         Assert.Equal(accepted, Errors(e => TaskRules.ValidateList(e, query, server)).Count == 0);
     }
@@ -351,11 +577,12 @@ public class ServiceFoundationTests
     [InlineData(TaskDueWindow.Overdue, true)]
     [InlineData(TaskDueWindow.Today, true)]
     [InlineData(TaskDueWindow.Upcoming, true)]
+    [InlineData(TaskDueWindow.Attention, true)]
     public void Today_is_required_only_for_the_windows_relative_to_it(TaskDueWindow window, bool required)
     {
         var query = new TaskListQuery(
-            TaskStatusFilter.All, new TaskProjectFilter.Any(), new TaskPriorityFilter.Any(), window,
-            null, null, TaskSortField.Created, SortDirection.Descending, new PageRequest());
+            [], new TaskProjectFilter.Any(), null, window, null, null,
+            TaskSortField.Default, SortDirection.Ascending, new PageRequest());
 
         Assert.Equal(required, Errors(e => TaskRules.ValidateList(e, query, new DateOnly(2026, 12, 21))).ContainsKey("today"));
     }
@@ -365,10 +592,10 @@ public class ServiceFoundationTests
     {
         Assert.Equal("dueDate", EnumNames<TaskSortField>.Name(TaskSortField.DueDate));
         Assert.Equal("active, archived, all", EnumNames<ProjectStatusFilter>.List);
-        Assert.True(EnumNames<TaskPriority>.TryParse("high", out var priority) && priority == TaskPriority.High);
-        foreach (var bad in new[] { "High", "HIGH", "3", "", " high", "urgent" })
+        Assert.True(EnumNames<TaskItemStatus>.TryParse("inProgress", out var status) && status == TaskItemStatus.InProgress);
+        foreach (var bad in new[] { "InProgress", "INPROGRESS", "1", "", " inProgress", "open" })
         {
-            Assert.False(EnumNames<TaskPriority>.TryParse(bad, out _), bad);
+            Assert.False(EnumNames<TaskItemStatus>.TryParse(bad, out _), bad);
         }
     }
 
@@ -430,6 +657,10 @@ public class ServiceFoundationTests
             Assert.Equal("concurrency_conflict", conflict.Body!.Value.GetProperty("code").GetString());
             Assert.Equal("The record was changed elsewhere", conflict.Body!.Value.GetProperty("title").GetString());
         });
+
+        var refused = await ExecuteAsync(new ServiceResult<int>.Conflict("move_not_allowed", "Not now.").ToHttp(v => v));
+        Assert.Equal((409, "move_not_allowed"), (refused.Status, refused.Body!.Value.GetProperty("code").GetString()));
+        Assert.Equal("Not now.", refused.Body!.Value.GetProperty("detail").GetString());
 
         Assert.Equal(204, (await ExecuteAsync(new ServiceResult.Ok().ToNoContent())).Status);
         Assert.Equal(404, (await ExecuteAsync(new ServiceResult.NotFound().ToNoContent())).Status);

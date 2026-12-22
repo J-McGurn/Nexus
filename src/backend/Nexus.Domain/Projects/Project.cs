@@ -1,4 +1,5 @@
 using Nexus.Domain.Ownership;
+using Nexus.Domain.Tasks;
 
 namespace Nexus.Domain.Projects;
 
@@ -14,14 +15,16 @@ public sealed class Project : IOwnedByUser
     private Project()
     {
         Name = null!;
+        KeyPrefix = null!;
     }
 
-    private Project(Guid ownerId, string name, string? description, DateTimeOffset now)
+    private Project(Guid ownerId, string name, string? description, string keyPrefix, DateTimeOffset now)
     {
         Id = Guid.CreateVersion7();
         OwnerId = ownerId;
         Name = name;
         Description = description;
+        KeyPrefix = keyPrefix;
         Status = ProjectStatus.Active;
         CreatedUtc = now;
         UpdatedUtc = now;
@@ -35,7 +38,13 @@ public sealed class Project : IOwnedByUser
 
     public string? Description { get; private set; }
 
+    /// <summary>The prefix of the keys of tasks created in this project.</summary>
+    public string KeyPrefix { get; private set; }
+
     public ProjectStatus Status { get; private set; }
+
+    /// <summary>The date the project is meant to be finished by, if there is one.</summary>
+    public DateOnly? TargetDate { get; private set; }
 
     public DateTimeOffset CreatedUtc { get; private set; }
 
@@ -44,7 +53,8 @@ public sealed class Project : IOwnedByUser
     /// <summary>When the project was archived. It has a value exactly when the project is archived.</summary>
     public DateTimeOffset? ArchivedUtc { get; private set; }
 
-    public static Project Create(Guid ownerId, string name, string? description, DateTimeOffset now)
+    public static Project Create(
+        Guid ownerId, string name, string? description, string keyPrefix, DateTimeOffset now, DateOnly? targetDate = null)
     {
         if (ownerId == Guid.Empty)
         {
@@ -52,19 +62,34 @@ public sealed class Project : IOwnedByUser
         }
 
         Guard(name, description);
-        return new Project(ownerId, name, description, now);
+        if (!TaskKeySpace.IsValidPrefix(keyPrefix))
+        {
+            throw new ArgumentException("The key prefix is not valid.", nameof(keyPrefix));
+        }
+
+        GuardTargetDate(targetDate);
+        return new Project(ownerId, name, description, keyPrefix, now) { TargetDate = targetDate };
     }
 
-    public bool Update(string name, string? description, DateTimeOffset now)
+    /// <summary>The service decides whether the prefix may still change.</summary>
+    public bool Update(string name, string? description, string keyPrefix, DateTimeOffset now, DateOnly? targetDate = null)
     {
+        GuardTargetDate(targetDate);
         Guard(name, description);
-        if (name == Name && description == Description)
+        if (!TaskKeySpace.IsValidPrefix(keyPrefix))
+        {
+            throw new ArgumentException("The key prefix is not valid.", nameof(keyPrefix));
+        }
+
+        if (name == Name && description == Description && keyPrefix == KeyPrefix && targetDate == TargetDate)
         {
             return false;
         }
 
         Name = name;
         Description = description;
+        KeyPrefix = keyPrefix;
+        TargetDate = targetDate;
         UpdatedUtc = now;
         return true;
     }
@@ -93,6 +118,14 @@ public sealed class Project : IOwnedByUser
         ArchivedUtc = null;
         UpdatedUtc = now;
         return true;
+    }
+
+    private static void GuardTargetDate(DateOnly? targetDate)
+    {
+        if (targetDate is { } date && (date < TaskItem.DateMinimum || date > TaskItem.DateMaximum))
+        {
+            throw new ArgumentOutOfRangeException(nameof(targetDate), "The target date is outside the allowed range.");
+        }
     }
 
     private static void Guard(string name, string? description)

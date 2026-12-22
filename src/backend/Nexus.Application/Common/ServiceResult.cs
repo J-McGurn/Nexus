@@ -14,8 +14,10 @@ public abstract record ServiceResult<T>
     /// <summary>The input broke a rule. Errors are keyed by camel-case field name and never echo the input.</summary>
     public sealed record Invalid(IReadOnlyDictionary<string, string[]> Errors) : ServiceResult<T>;
 
-    /// <summary>The record changed since the caller read it.</summary>
-    public sealed record Conflict : ServiceResult<T>;
+    /// <summary>
+    /// The request does not fit the record as it is now. Without a code, the record changed since the caller read it.
+    /// </summary>
+    public sealed record Conflict(string? Code = null, string? Detail = null) : ServiceResult<T>;
 }
 
 /// <summary>The outcome of a use case that returns no value.</summary>

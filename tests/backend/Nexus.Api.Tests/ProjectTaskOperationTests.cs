@@ -10,6 +10,7 @@ using Nexus.Api.Tests.Support;
 using Nexus.Application.Common;
 using Nexus.Application.Projects;
 using Nexus.Application.Tasks;
+using Nexus.Domain.Tasks;
 using Nexus.Infrastructure;
 using Nexus.Infrastructure.Persistence;
 using Nexus.Infrastructure.Projects;
@@ -86,7 +87,7 @@ public sealed class ProjectTaskOperationTests : IDisposable
         var (b, _) = await _factory.NewUserAsync();
         var doomed = await a.CreateProjectAsync("Doomed");
         var kept = await a.CreateProjectAsync("Kept");
-        var open = await a.CreateTaskAsync("Open", doomed.Id, "high", "2027-01-01", "Text");
+        var open = await a.CreateTaskAsync("Open", doomed.Id, 1, "2027-01-01", "Text");
         var done = await a.CompleteTaskAsync((await a.CreateTaskAsync("Done", doomed.Id)).Id);
         var elsewhere = await a.CreateTaskAsync("Elsewhere", kept.Id);
         var theirs = await b.CreateTaskAsync("Theirs", (await b.CreateProjectAsync("B's")).Id);
@@ -95,10 +96,11 @@ public sealed class ProjectTaskOperationTests : IDisposable
 
         var openAfter = await a.GetTaskAsync(open.Id);
         var doneAfter = await a.GetTaskAsync(done.Id);
-        Assert.Equal((null, null, "high", "Text"), (openAfter.ProjectId, openAfter.ProjectName, openAfter.Priority, openAfter.Description));
+        Assert.Equal((null, null, 1, "Text"), (openAfter.ProjectId, openAfter.ProjectName, openAfter.Priority, openAfter.Description));
+        Assert.Equal(open.Key, openAfter.Key);
         Assert.True(openAfter.UpdatedUtc > open.UpdatedUtc);
         Assert.NotEqual(open.Version, openAfter.Version);
-        Assert.Equal((null, "completed", done.CompletedUtc), (doneAfter.ProjectId, doneAfter.Status, doneAfter.CompletedUtc));
+        Assert.Equal((null, "done", done.CompletedUtc), (doneAfter.ProjectId, doneAfter.Status, doneAfter.CompletedUtc));
         Assert.Equal(elsewhere, await a.GetTaskAsync(elsewhere.Id));
         Assert.Equal(theirs, await b.GetTaskAsync(theirs.Id));
         Assert.Equal(HttpStatusCode.NotFound, (await a.DeleteAsync($"{ProjectsPath}/{doomed.Id}")).StatusCode);
@@ -203,7 +205,8 @@ public sealed class ProjectTaskOperationTests : IDisposable
         var project = await DataLayer.ProjectOfAsync(owner);
         await using var db = DataLayer.Context(owner);
         var spy = new SpyTaskService(db);
-        var service = new ProjectService(db, new FixedCurrentUser(owner), TimeProvider.System, spy);
+        var service = new ProjectService(
+            db, new FixedCurrentUser(owner), TimeProvider.System, spy, DataLayer.TaskKeys(db, owner));
 
         Assert.IsType<ServiceResult.Ok>(await service.DeleteAsync(project, Ct));
 
@@ -228,9 +231,7 @@ public sealed class ProjectTaskOperationTests : IDisposable
 
         public Task<ServiceResult<TaskModel>> UpdateAsync(Guid id, UpdateTaskCommand command, CancellationToken cancellationToken) => throw new NotSupportedException();
 
-        public Task<ServiceResult<TaskModel>> CompleteAsync(Guid id, CancellationToken cancellationToken) => throw new NotSupportedException();
-
-        public Task<ServiceResult<TaskModel>> ReopenAsync(Guid id, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ServiceResult<TaskModel>> MoveAsync(Guid id, MoveTaskCommand command, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<ServiceResult> DeleteAsync(Guid id, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
@@ -238,7 +239,7 @@ public sealed class ProjectTaskOperationTests : IDisposable
     // --- Changes that race ----------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task An_action_that_loses_a_race_is_applied_to_the_new_state()
+    public async Task A_move_that_loses_a_race_is_judged_again_against_the_new_state()
     {
         var owner = await DataLayer.NewUserAsync();
         var task = await DataLayer.TaskOfAsync(owner);
@@ -246,10 +247,26 @@ public sealed class ProjectTaskOperationTests : IDisposable
             "UPDATE \"Tasks\"", () => Sql.ExecuteAsync("""UPDATE "Tasks" SET "Title" = 'Renamed meanwhile' WHERE "Id" = $1""", task));
         await using var db = DataLayer.Context(owner, options => options.AddInterceptors(race));
 
-        var result = await DataLayer.TaskService(db, owner).CompleteAsync(task, Ct);
+        var result = await DataLayer.TaskService(db, owner).MoveAsync(task, new MoveTaskCommand(TaskMove.Start, null), Ct);
 
-        var completed = Assert.IsType<ServiceResult<TaskModel>.Ok>(result).Value;
-        Assert.Equal(("Renamed meanwhile", Domain.Tasks.TaskItemStatus.Completed), (completed.Title, completed.Status));
+        var started = Assert.IsType<ServiceResult<TaskModel>.Ok>(result).Value;
+        Assert.Equal(("Renamed meanwhile", TaskItemStatus.InProgress), (started.Title, started.Status));
+    }
+
+    [Fact]
+    public async Task A_move_that_no_longer_fits_after_a_race_is_refused_and_leaves_no_history()
+    {
+        var owner = await DataLayer.NewUserAsync();
+        var task = await DataLayer.TaskOfAsync(owner);
+        // Someone else starts the task between the load and the save.
+        var race = new BeforeCommandInterceptor(
+            "UPDATE \"Tasks\"", () => Sql.ExecuteAsync("""UPDATE "Tasks" SET "Status" = 1 WHERE "Id" = $1""", task));
+        await using var db = DataLayer.Context(owner, options => options.AddInterceptors(race));
+
+        var result = await DataLayer.TaskService(db, owner).MoveAsync(task, new MoveTaskCommand(TaskMove.Start, null), Ct);
+
+        Assert.Equal("move_not_allowed", Assert.IsType<ServiceResult<TaskModel>.Conflict>(result).Code);
+        Assert.Equal(0L, await Sql.ScalarAsync("""SELECT count(*) FROM "TaskHistory" WHERE "TaskId" = $1""", task));
     }
 
     [Fact]
@@ -274,7 +291,7 @@ public sealed class ProjectTaskOperationTests : IDisposable
         var owner = await DataLayer.NewUserAsync();
         var project = await DataLayer.ProjectOfAsync(owner);
         var race = new BeforeCommandInterceptor(
-            "INSERT INTO \"Tasks\"", () => Sql.ExecuteAsync("""DELETE FROM "Projects" WHERE "Id" = $1""", project));
+            "UPDATE \"TaskKeySpaces\"", () => Sql.ExecuteAsync("""DELETE FROM "Projects" WHERE "Id" = $1""", project));
         await using var db = DataLayer.Context(owner, options => options.AddInterceptors(race));
 
         var result = await DataLayer.TaskService(db, owner).CreateAsync(new CreateTaskCommand("Late", null, project), Ct);
@@ -286,7 +303,7 @@ public sealed class ProjectTaskOperationTests : IDisposable
     // --- Progress -------------------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task Progress_follows_the_tasks_on_the_project_and_in_the_list_also_when_archived()
+    public async Task Progress_follows_the_tasks_leaving_cancelled_ones_out_also_when_archived()
     {
         var (client, _) = await _factory.NewUserAsync();
         var project = await client.CreateProjectAsync("Tracked");
@@ -306,9 +323,9 @@ public sealed class ProjectTaskOperationTests : IDisposable
         await AssertProgressAsync(3, 1, 33);
         await client.CompleteTaskAsync(second.Id);
         await AssertProgressAsync(3, 2, 66);
-        await client.CompleteTaskAsync(third.Id);
-        await AssertProgressAsync(3, 3, 100);
-        await client.PostAsync($"{TasksPath}/{third.Id}/reopen");
+        await client.MoveTaskAsync(third.Id, "cancel", "why");
+        await AssertProgressAsync(2, 2, 100);
+        await client.MoveTaskAsync(third.Id, "reopen");
         await AssertProgressAsync(3, 2, 66);
         await client.DeleteAsync($"{TasksPath}/{third.Id}");
         await AssertProgressAsync(2, 2, 100);
@@ -339,7 +356,7 @@ public sealed class ProjectTaskOperationTests : IDisposable
 
         var one = await QueriesAsync(1);
 
-        Assert.Equal(3, one); // The count, the page and one grouped query for progress.
+        Assert.Equal(3, one); // The count, the page and one grouped query for the status counts.
         Assert.Equal(one, await QueriesAsync(20));
     }
 
@@ -355,8 +372,8 @@ public sealed class ProjectTaskOperationTests : IDisposable
         var counter = new CommandCountingInterceptor();
         await using var db = DataLayer.Context(owner, options => options.AddInterceptors(counter));
         var query = new TaskListQuery(
-            TaskStatusFilter.All, new TaskProjectFilter.Any(), new TaskPriorityFilter.Any(), TaskDueWindow.Any, null, null,
-            TaskSortField.Created, SortDirection.Descending, new PageRequest());
+            [], new TaskProjectFilter.Any(), null, TaskDueWindow.Any, null, null,
+            TaskSortField.Default, SortDirection.Ascending, new PageRequest());
 
         var result = Assert.IsType<ServiceResult<PagedResult<TaskModel>>.Ok>(await DataLayer.TaskService(db, owner).ListAsync(query, Ct));
 

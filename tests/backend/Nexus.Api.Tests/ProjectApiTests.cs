@@ -371,7 +371,8 @@ public sealed class ProjectApiTests : IDisposable
         foreach (var path in new[]
         {
             "/api/v1/projects", "/api/v1/projects/{id}", "/api/v1/projects/{id}/archive", "/api/v1/projects/{id}/unarchive",
-            "/api/v1/tasks", "/api/v1/tasks/{id}", "/api/v1/tasks/{id}/complete", "/api/v1/tasks/{id}/reopen",
+            "/api/v1/tasks", "/api/v1/tasks/{id}", "/api/v1/tasks/{id}/moves", "/api/v1/tasks/{id}/comments",
+            "/api/v1/tasks/{id}/history", "/api/v1/projects/{id}/activity", "/api/v1/projects/key-suggestion",
         })
         {
             Assert.Contains(path, paths);

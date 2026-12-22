@@ -59,10 +59,14 @@ public sealed class ModuleConventionTests
         Assert.Equal(
             [
                 "DELETE /api/v1/projects/{id:guid}", "DELETE /api/v1/tasks/{id:guid}",
-                "GET /api/v1/projects", "GET /api/v1/projects/{id:guid}", "GET /api/v1/tasks", "GET /api/v1/tasks/{id:guid}",
+                "DELETE /api/v1/tasks/{id:guid}/comments/{commentId:guid}",
+                "GET /api/v1/projects", "GET /api/v1/projects/key-suggestion", "GET /api/v1/projects/{id:guid}",
+                "GET /api/v1/projects/{id:guid}/activity", "GET /api/v1/tasks", "GET /api/v1/tasks/{id:guid}",
+                "GET /api/v1/tasks/{id:guid}/comments", "GET /api/v1/tasks/{id:guid}/feed", "GET /api/v1/tasks/{id:guid}/history",
                 "POST /api/v1/projects", "POST /api/v1/projects/{id:guid}/archive", "POST /api/v1/projects/{id:guid}/unarchive",
-                "POST /api/v1/tasks", "POST /api/v1/tasks/{id:guid}/complete", "POST /api/v1/tasks/{id:guid}/reopen",
+                "POST /api/v1/tasks", "POST /api/v1/tasks/{id:guid}/comments", "POST /api/v1/tasks/{id:guid}/moves",
                 "PUT /api/v1/projects/{id:guid}", "PUT /api/v1/tasks/{id:guid}",
+                "PUT /api/v1/tasks/{id:guid}/comments/{commentId:guid}",
             ],
             routes);
         Assert.All(endpoints, e => Assert.NotEmpty(e.Metadata.GetOrderedMetadata<IAuthorizeData>()));
@@ -92,7 +96,7 @@ public sealed class ModuleConventionTests
             $"{e.Message}\n{e.Exception}\n{string.Join(' ', e.ScopeValues.Select(v => $"{v.Key}={v.Value}"))}"));
 
         Assert.Contains($"Project {project.Id} created.", text);
-        Assert.Contains($"Task {task.Id} completed.", text);
+        Assert.Contains($"Task {task.Id} moved.", text);
         Assert.Contains($"Project {project.Id} deleted.", text);
         Assert.Contains($"Task {task.Id} deleted.", text);
         Assert.DoesNotContain("zebra", text, StringComparison.OrdinalIgnoreCase);

@@ -3,7 +3,7 @@ using static Nexus.Api.Tests.Support.ModuleRequests;
 
 namespace Nexus.Api.Tests;
 
-/// <summary>Priority, due windows, title search, sorting and paging of the task list.</summary>
+/// <summary>Priority, due windows, search, the default order, sorting and paging of the task list.</summary>
 public sealed class TaskOrganisationApiTests : IDisposable
 {
     private readonly NexusApiFactory _factory = new(TestDatabase.ConnectionString);
@@ -21,14 +21,14 @@ public sealed class TaskOrganisationApiTests : IDisposable
     public async Task Priority_filters_the_list()
     {
         var (client, _) = await _factory.NewUserAsync();
-        foreach (var priority in new[] { "none", "low", "medium", "high" })
+        for (var priority = 1; priority <= 5; priority++)
         {
-            await client.CreateTaskAsync(priority, priority: priority);
+            await client.CreateTaskAsync($"P{priority}", priority: priority);
         }
 
-        foreach (var priority in new[] { "none", "low", "medium", "high" })
+        for (var priority = 1; priority <= 5; priority++)
         {
-            Assert.Equal([priority], await TitlesAsync(client, $"?priority={priority}"));
+            Assert.Equal([$"P{priority}"], await TitlesAsync(client, $"?priority={priority}"));
         }
     }
 
@@ -53,13 +53,27 @@ public sealed class TaskOrganisationApiTests : IDisposable
 
         Assert.Empty(await TitlesAsync(client, $"?due=upcoming&today={Day(today.AddDays(1))}"));
         Assert.Empty(await TitlesAsync(client, $"?due=today&today={Day(today.AddDays(1))}"));
-        // A completed task is never overdue, whatever its date.
+        // A finished task is never overdue, whatever its date.
         Assert.Equal(["due"], await TitlesAsync(client, $"?due=overdue&today={Day(today.AddDays(1))}"));
 
-        // The windows combine with the status.
-        Assert.Equal(["done", "due"], (await TitlesAsync(client, $"?due=today&status=all&today={Day(today)}")).Order());
-        Assert.Equal(["done"], await TitlesAsync(client, $"?due=today&status=completed&today={Day(today)}"));
+        Assert.Equal(["done", "due"], (await TitlesAsync(client, $"?due=today&today={Day(today)}")).Order());
         Assert.Equal(["undated"], await TitlesAsync(client, "?due=none"));
+    }
+
+    [Fact]
+    public async Task The_attention_window_is_open_tasks_overdue_or_due_within_seven_days()
+    {
+        var (client, _) = await _factory.NewUserAsync();
+        var today = ServerToday;
+        await client.CreateTaskAsync("late", dueDate: Day(today.AddDays(-30)));
+        await client.CreateTaskAsync("sixth day", dueDate: Day(today.AddDays(6)));
+        await client.CreateTaskAsync("seventh day", dueDate: Day(today.AddDays(7)));
+        await client.CreateTaskAsync("undated");
+        await client.CompleteTaskAsync((await client.CreateTaskAsync("finished", dueDate: Day(today))).Id);
+        await client.MoveTaskAsync((await client.CreateTaskAsync("dropped", dueDate: Day(today))).Id, "cancel", "why");
+        await client.MoveTaskAsync((await client.CreateTaskAsync("stuck", priority: 1, dueDate: Day(today))).Id, "block", "why");
+
+        Assert.Equal(["stuck", "late", "sixth day"], await TitlesAsync(client, $"?due=attention&today={Day(today)}"));
     }
 
     [Theory]
@@ -102,63 +116,110 @@ public sealed class TaskOrganisationApiTests : IDisposable
     }
 
     [Fact]
-    public async Task Search_looks_at_titles_only_and_has_a_length_limit()
+    public async Task Search_also_matches_the_key_but_not_the_description_and_has_a_length_limit()
     {
         var (client, _) = await _factory.NewUserAsync();
-        await client.CreateTaskAsync("Title", description: "needle");
-        await client.CreateTaskAsync(new string('a', 100));
+        var project = await client.CreateProjectAsync("Website relaunch");
+        await client.CreateTaskAsync("first", project.Id, description: "needle");
+        await client.CreateTaskAsync("second", project.Id);
+        await client.CreateTaskAsync("loose");
 
         Assert.Empty(await TitlesAsync(client, "?q=needle"));
-        Assert.Equal(2, (await TitlesAsync(client, "?q=%20")).Length);
-        Assert.Single(await TitlesAsync(client, $"?q={new string('a', 100)}"));
+        Assert.Equal(["second"], await TitlesAsync(client, "?q=web-2"));
+        Assert.Equal(["first", "second"], await TitlesAsync(client, "?q=WEB-"));
+        Assert.Equal(["loose"], await TitlesAsync(client, "?q=task-1"));
+        Assert.Equal(3, (await TitlesAsync(client, "?q=%20")).Length);
+        Assert.Empty(await TitlesAsync(client, $"?q={new string('a', 100)}"));
         Assert.Equal(["q"], (await (await client.GetAsync($"{TasksPath}?q={new string('a', 101)}")).ErrorsAsync()).Keys);
         Assert.Equal(["q"], (await (await client.GetAsync($"{TasksPath}?q=a%00b")).ErrorsAsync()).Keys);
     }
 
     [Fact]
-    public async Task Every_sort_works_in_both_directions_with_undated_tasks_last()
+    public async Task The_default_order_is_priority_then_due_date_then_the_key_in_natural_order()
     {
         var (client, _) = await _factory.NewUserAsync();
+        var web = await client.CreateProjectAsync("Web", keyPrefix: "WEB");
+        var home = await client.CreateProjectAsync("Home", keyPrefix: "HOME");
         var today = ServerToday;
-        // Created in this order.
-        await client.CreateTaskAsync("banana", priority: "high", dueDate: Day(today.AddDays(2)));
-        await client.CreateTaskAsync("cherry", priority: "none");
-        await client.CreateTaskAsync("Apple", priority: "medium", dueDate: Day(today.AddDays(1)));
-        await client.CreateTaskAsync("date", priority: "low", dueDate: Day(today.AddDays(3)));
 
-        Assert.Equal(["date", "Apple", "cherry", "banana"], await TitlesAsync(client, ""));
-        Assert.Equal(["date", "Apple", "cherry", "banana"], await TitlesAsync(client, "?sort=created"));
-        Assert.Equal(["banana", "cherry", "Apple", "date"], await TitlesAsync(client, "?sort=created&direction=asc"));
-        Assert.Equal(["Apple", "banana", "cherry", "date"], await TitlesAsync(client, "?sort=title"));
-        Assert.Equal(["date", "cherry", "banana", "Apple"], await TitlesAsync(client, "?sort=title&direction=desc"));
-        Assert.Equal(["Apple", "banana", "date", "cherry"], await TitlesAsync(client, "?sort=dueDate"));
-        Assert.Equal(["date", "banana", "Apple", "cherry"], await TitlesAsync(client, "?sort=dueDate&direction=desc"));
-        Assert.Equal(["banana", "Apple", "date", "cherry"], await TitlesAsync(client, "?sort=priority"));
-        Assert.Equal(["cherry", "date", "Apple", "banana"], await TitlesAsync(client, "?sort=priority&direction=asc"));
+        // Keys WEB-1 to WEB-11, all equal in priority and date, to show that 3 comes before 11.
+        for (var i = 1; i <= 11; i++)
+        {
+            await client.CreateTaskAsync($"w{i}", web.Id);
+        }
+
+        await client.CreateTaskAsync("h1", home.Id);
+        await client.CreateTaskAsync("urgent undated", web.Id, 1);
+        await client.CreateTaskAsync("urgent later", web.Id, 1, Day(today.AddDays(9)));
+        await client.CreateTaskAsync("urgent sooner", home.Id, 1, Day(today.AddDays(2)));
+        await client.CreateTaskAsync("dated", web.Id, 3, Day(today));
+        await client.CreateTaskAsync("lowest", home.Id, 5, Day(today));
+
+        var keys = (await client.ListTasksAsync()).Items.Select(t => t.Key).ToList();
+
+        Assert.Equal(
+            ["HOME-2", "WEB-13", "WEB-12", "WEB-14", "HOME-1", "WEB-1", "WEB-2", "WEB-3", "WEB-4", "WEB-5", "WEB-6",
+             "WEB-7", "WEB-8", "WEB-9", "WEB-10", "WEB-11", "HOME-3"],
+            keys);
+    }
+
+    [Fact]
+    public async Task Every_column_sorts_in_both_directions_with_the_key_breaking_ties()
+    {
+        var (client, _) = await _factory.NewUserAsync();
+        var zoo = await client.CreateProjectAsync("Zoo");
+        var ant = await client.CreateProjectAsync("Ant");
+        var today = ServerToday;
+        // Created in this order. Keys: ZOO-1, ANT-1, TASK-1, ZOO-2.
+        await client.CreateTaskAsync("banana", zoo.Id, 1, Day(today.AddDays(2)));
+        await client.CreateTaskAsync("cherry", ant.Id, 5);
+        await client.CreateTaskAsync("Apple", null, 3, Day(today.AddDays(1)));
+        var date = await client.CreateTaskAsync("date", zoo.Id, 4, Day(today.AddDays(3)));
+        await client.MoveTaskAsync(date.Id, "start");
+
+        async Task<string> Order(string query) => string.Join(' ', await TitlesAsync(client, query));
+
+        Assert.Equal("cherry Apple banana date", await Order("?sort=key"));
+        Assert.Equal("date banana Apple cherry", await Order("?sort=key&direction=desc"));
+        Assert.Equal("Apple banana cherry date", await Order("?sort=title"));
+        Assert.Equal("date cherry banana Apple", await Order("?sort=title&direction=desc"));
+        // Workflow order, not the alphabet: to do before in progress.
+        Assert.Equal("cherry Apple banana date", await Order("?sort=status"));
+        Assert.Equal("date cherry Apple banana", await Order("?sort=status&direction=desc"));
+        Assert.Equal("banana Apple date cherry", await Order("?sort=priority"));
+        Assert.Equal("cherry date Apple banana", await Order("?sort=priority&direction=desc"));
+        Assert.Equal("Apple banana date cherry", await Order("?sort=dueDate"));
+        Assert.Equal("date banana Apple cherry", await Order("?sort=dueDate&direction=desc"));
+        Assert.Equal("cherry banana date Apple", await Order("?sort=project"));
+        Assert.Equal("banana date cherry Apple", await Order("?sort=project&direction=desc"));
+        Assert.Equal("date Apple cherry banana", await Order("?sort=created"));
+        Assert.Equal("banana cherry Apple date", await Order("?sort=created&direction=asc"));
     }
 
     [Theory]
     [InlineData("title")]
     [InlineData("dueDate")]
     [InlineData("priority")]
-    public async Task Equal_values_are_ordered_by_identifier_so_that_pages_neither_repeat_nor_skip(string sort)
+    [InlineData("status")]
+    [InlineData("project")]
+    public async Task Equal_values_are_ordered_by_key_so_that_pages_neither_repeat_nor_skip(string sort)
     {
         var (client, _) = await _factory.NewUserAsync();
-        var ids = new List<Guid>();
+        var keys = new List<string>();
         for (var i = 0; i < 5; i++)
         {
-            ids.Add((await client.CreateTaskAsync("same")).Id);
+            keys.Add((await client.CreateTaskAsync("same")).Key);
         }
 
         foreach (var direction in new[] { "asc", "desc" })
         {
-            var seen = new List<Guid>();
+            var seen = new List<string>();
             for (var page = 1; page <= 3; page++)
             {
-                seen.AddRange((await client.ListTasksAsync($"?sort={sort}&direction={direction}&page={page}&pageSize=2")).Items.Select(t => t.Id));
+                seen.AddRange((await client.ListTasksAsync($"?sort={sort}&direction={direction}&page={page}&pageSize=2")).Items.Select(t => t.Key));
             }
 
-            Assert.Equal(ids.Order(), seen);
+            Assert.Equal(keys, seen);
         }
     }
 
@@ -170,18 +231,18 @@ public sealed class TaskOrganisationApiTests : IDisposable
         var today = ServerToday;
         for (var i = 1; i <= 3; i++)
         {
-            await client.CreateTaskAsync($"match {i}", project.Id, "high", Day(today.AddDays(i)));
+            await client.CreateTaskAsync($"match {i}", project.Id, 1, Day(today.AddDays(i)));
         }
 
-        await client.CreateTaskAsync("match other project", priority: "high", dueDate: Day(today.AddDays(1)));
-        await client.CreateTaskAsync("match low", project.Id, "low", Day(today.AddDays(1)));
-        await client.CreateTaskAsync("match past", project.Id, "high", Day(today.AddDays(-1)));
-        await client.CreateTaskAsync("different", project.Id, "high", Day(today.AddDays(1)));
-        var done = await client.CreateTaskAsync("match done", project.Id, "high", Day(today.AddDays(1)));
+        await client.CreateTaskAsync("match other project", priority: 1, dueDate: Day(today.AddDays(1)));
+        await client.CreateTaskAsync("match low", project.Id, 5, Day(today.AddDays(1)));
+        await client.CreateTaskAsync("match past", project.Id, 1, Day(today.AddDays(-1)));
+        await client.CreateTaskAsync("different", project.Id, 1, Day(today.AddDays(1)));
+        var done = await client.CreateTaskAsync("match done", project.Id, 1, Day(today.AddDays(1)));
         await client.CompleteTaskAsync(done.Id);
 
         var result = await client.ListTasksAsync(
-            $"?status=open&projectId={project.Id}&priority=high&due=upcoming&today={Day(today)}&q=match&sort=dueDate&direction=desc&page=2&pageSize=2");
+            $"?status=open&projectId={project.Id}&priority=1&due=upcoming&today={Day(today)}&q=match&sort=dueDate&direction=desc&page=2&pageSize=2");
 
         Assert.Equal((3, 2, 2), (result.TotalCount, result.Page, result.PageSize));
         Assert.Equal(["match 1"], result.Items.Select(t => t.Title));

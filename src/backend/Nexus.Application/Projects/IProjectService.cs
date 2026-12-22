@@ -1,5 +1,4 @@
 using Nexus.Application.Common;
-using Nexus.Domain.Projects;
 
 namespace Nexus.Application.Projects;
 
@@ -11,7 +10,8 @@ public interface IProjectService
 {
     Task<ServiceResult<PagedResult<ProjectModel>>> ListAsync(ProjectListQuery query, CancellationToken cancellationToken);
 
-    Task<ServiceResult<ProjectModel>> GetAsync(Guid id, CancellationToken cancellationToken);
+    /// <param name="today">The caller's local date. With it, the project comes with its key figures.</param>
+    Task<ServiceResult<ProjectModel>> GetAsync(Guid id, DateOnly? today, CancellationToken cancellationToken);
 
     Task<ServiceResult<ProjectModel>> CreateAsync(CreateProjectCommand command, CancellationToken cancellationToken);
 
@@ -26,4 +26,7 @@ public interface IProjectService
 
     /// <summary>Deletes the project and keeps its tasks, which no longer belong to a project. All or nothing.</summary>
     Task<ServiceResult> DeleteAsync(Guid id, CancellationToken cancellationToken);
+
+    /// <summary>A free key prefix for a project of this name.</summary>
+    Task<string> SuggestKeyPrefixAsync(string? name, CancellationToken cancellationToken);
 }

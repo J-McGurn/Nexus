@@ -52,20 +52,21 @@ public sealed class ModuleIsolationTests : IDisposable
     [InlineData("GET", "")]
     [InlineData("PUT", "")]
     [InlineData("DELETE", "")]
-    [InlineData("POST", "/complete")]
-    [InlineData("POST", "/reopen")]
+    [InlineData("POST", "/moves")]
+    [InlineData("GET", "/history")]
+    [InlineData("GET", "/feed")]
+    [InlineData("GET", "/comments")]
+    [InlineData("POST", "/comments")]
     public async Task Another_users_task_is_404_exactly_like_a_missing_one_and_is_left_alone(string method, string suffix)
     {
         var (a, _) = await _factory.NewUserAsync();
         var (b, _) = await _factory.NewUserAsync();
         var task = await a.CreateTaskAsync("A's secret task");
-        if (suffix == "/reopen")
-        {
-            await a.CompleteTaskAsync(task.Id);
-        }
-
         var before = await RowAsync("Tasks", task.Id);
-        object? body = method == "PUT" ? new { title = "Taken", version = before[^1] } : method == "POST" ? new { } : null;
+        object? body = method == "PUT" ? new { title = "Taken", version = before[^1] }
+            : suffix == "/moves" ? new { move = "start" }
+            : method == "POST" ? new { text = "Taken" }
+            : null;
 
         var other = await b.SendAsync(new HttpMethod(method), $"{TasksPath}/{task.Id}{suffix}", body);
         var missing = await b.SendAsync(new HttpMethod(method), $"{TasksPath}/{Guid.NewGuid()}{suffix}", body);
@@ -82,7 +83,7 @@ public sealed class ModuleIsolationTests : IDisposable
         var (a, _) = await _factory.NewUserAsync();
         var (b, _) = await _factory.NewUserAsync();
         var project = await a.CreateProjectAsync("Shared words");
-        await a.CreateTaskAsync("Shared words", project.Id, "high", DateTime.UtcNow.ToString("yyyy-MM-dd"));
+        await a.CreateTaskAsync("Shared words", project.Id, 1, DateTime.UtcNow.ToString("yyyy-MM-dd"));
         var mine = await b.CreateProjectAsync("Shared words");
         var myTask = await b.CreateTaskAsync("Shared words");
         var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
@@ -102,7 +103,7 @@ public sealed class ModuleIsolationTests : IDisposable
             Assert.Equal(1, result.TotalCount);
         }
 
-        Assert.Empty((await b.ListTasksAsync("?priority=high")).Items);
+        Assert.Empty((await b.ListTasksAsync("?priority=1")).Items);
         Assert.Empty((await b.ListTasksAsync($"?due=today&today={today}")).Items);
         Assert.Equal(0, (await b.GetProjectAsync(mine.Id)).Progress.TotalTasks);
     }
@@ -128,6 +129,48 @@ public sealed class ModuleIsolationTests : IDisposable
         Assert.Equal(bId, await Sql.ScalarAsync("""SELECT "OwnerId" FROM "Tasks" WHERE "Id" = $1""", forgedTask.Id));
         Assert.Equal("A's", (await a.GetProjectAsync(project.Id)).Name);
         Assert.Equal("A's", (await a.GetTaskAsync(task.Id)).Title);
+    }
+
+    [Fact]
+    public async Task Another_users_comments_and_activity_cannot_be_read_changed_or_deleted()
+    {
+        var (a, _) = await _factory.NewUserAsync();
+        var (b, _) = await _factory.NewUserAsync();
+        var project = await a.CreateProjectAsync("A's");
+        var task = await a.CreateTaskAsync("A's task", project.Id);
+        var comment = await (await a.PostAsync($"{TasksPath}/{task.Id}/comments", new { text = "private" }))
+            .ReadAsync<CommentDto>(HttpStatusCode.Created);
+        var mine = await b.CreateTaskAsync("B's task");
+
+        // By A's task, and by B's own task naming A's comment.
+        foreach (var taskId in new[] { task.Id, mine.Id })
+        {
+            var path = $"{TasksPath}/{taskId}/comments/{comment.Id}";
+            Assert.Equal(HttpStatusCode.NotFound, (await b.PutAsync(path, new { text = "Taken", version = comment.Version })).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await b.DeleteAsync(path)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await b.GetAsync($"{ProjectsPath}/{project.Id}/activity")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await b.GetAsync($"{ProjectsPath}/{project.Id}?today={DateTime.UtcNow:yyyy-MM-dd}")).StatusCode);
+        Assert.Equal("private", await Sql.ScalarAsync("""SELECT "Text" FROM "TaskComments" WHERE "Id" = $1""", comment.Id));
+    }
+
+    [Fact]
+    public async Task The_database_itself_keeps_history_and_comments_with_their_owners_task()
+    {
+        var owner = await DataLayer.NewUserAsync();
+        var intruder = await DataLayer.NewUserAsync();
+        var task = await DataLayer.TaskOfAsync(owner);
+
+        var comment = await Assert.ThrowsAsync<PostgresException>(() => Sql.ExecuteAsync(
+            """INSERT INTO "TaskComments" ("Id", "OwnerId", "TaskId", "Text", "CreatedUtc") VALUES ($1, $2, $3, 'x', now())""",
+            Guid.NewGuid(), intruder, task));
+        var history = await Assert.ThrowsAsync<PostgresException>(() => Sql.ExecuteAsync(
+            """INSERT INTO "TaskHistory" ("Id", "OwnerId", "TaskId", "Kind", "OccurredUtc") VALUES ($1, $2, $3, 'Created', now())""",
+            Guid.NewGuid(), intruder, task));
+
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, comment.SqlState);
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, history.SqlState);
     }
 
     // --- Relationships -------------------------------------------------------------------------------------------

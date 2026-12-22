@@ -32,15 +32,20 @@ public static class ProjectEndpoints
             .Produces<ProjectResponse>(StatusCodes.Status201Created)
             .ProducesValidationProblem();
 
+        projects.MapGet("key-suggestion", SuggestKeyAsync)
+            .WithName("SuggestProjectKey")
+            .WithSummary("A free key prefix for a project of the given name.")
+            .Produces<KeySuggestionResponse>();
+
         projects.MapGet("{id:guid}", GetAsync)
             .WithName("GetProject")
-            .WithSummary("One project, with its progress.")
+            .WithSummary("One project, with its progress and, when today's date is given, its key figures.")
             .Produces<ProjectResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         projects.MapPut("{id:guid}", UpdateAsync)
             .WithName("UpdateProject")
-            .WithSummary("Replaces a project's name and description. Needs the current version.")
+            .WithSummary("Replaces a project's editable fields. Needs the current version.")
             .Produces<ProjectResponse>()
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -92,16 +97,38 @@ public static class ProjectEndpoints
         return result.ToHttp(page => PagedResponse<ProjectResponse>.From(page, ProjectResponse.From));
     }
 
+    private static async Task<IResult> SuggestKeyAsync(string? name, IProjectService service, CancellationToken cancellationToken) =>
+        TypedResults.Ok(new KeySuggestionResponse(await service.SuggestKeyPrefixAsync(name, cancellationToken)));
+
     private static async Task<IResult> CreateAsync(
         CreateProjectRequest request, IProjectService service, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
-        var result = await service.CreateAsync(new CreateProjectCommand(request.Name, request.Description), cancellationToken);
+        var errors = new ValidationErrors();
+        var targetDate = QueryParsing.Date(errors, "targetDate", "target date", request.TargetDate);
+        if (errors.HasErrors)
+        {
+            ProjectRules.Validate(errors, request.Name, request.Description, request.KeyPrefix, targetDate);
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        var result = await service.CreateAsync(
+            new CreateProjectCommand(request.Name, request.Description, request.KeyPrefix, targetDate), cancellationToken);
         Log(loggerFactory, result, "created");
         return result.ToCreated(ProjectResponse.From, project => $"{ApiRoutes.V1}/projects/{project.Id}");
     }
 
-    private static async Task<IResult> GetAsync(Guid id, IProjectService service, CancellationToken cancellationToken) =>
-        (await service.GetAsync(id, cancellationToken)).ToHttp(ProjectResponse.From);
+    private static async Task<IResult> GetAsync(
+        Guid id, string? today, IProjectService service, CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        var date = QueryParsing.Date(errors, "today", "date given as today", today);
+        if (errors.HasErrors)
+        {
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        return (await service.GetAsync(id, date, cancellationToken)).ToHttp(ProjectResponse.From);
+    }
 
     private static async Task<IResult> UpdateAsync(
         Guid id,
@@ -110,8 +137,19 @@ public static class ProjectEndpoints
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
+        var errors = new ValidationErrors();
+        var targetDate = QueryParsing.Date(errors, "targetDate", "target date", request.TargetDate);
+        if (errors.HasErrors)
+        {
+            ProjectRules.Validate(errors, request.Name, request.Description, request.KeyPrefix, targetDate);
+            TextRules.RequireVersion(errors, request.Version);
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
         var result = await service.UpdateAsync(
-            id, new UpdateProjectCommand(request.Name, request.Description, request.Version), cancellationToken);
+            id,
+            new UpdateProjectCommand(request.Name, request.Description, request.Version, request.KeyPrefix, targetDate),
+            cancellationToken);
         Log(loggerFactory, result, "updated");
         return result.ToHttp(ProjectResponse.From);
     }

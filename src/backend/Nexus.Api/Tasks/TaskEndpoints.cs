@@ -56,23 +56,61 @@ public static class TaskEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
-        tasks.MapPost("{id:guid}/complete", CompleteAsync)
-            .WithName("CompleteTask")
-            .WithSummary("Completes a task. Repeating it changes nothing.")
+        tasks.MapPost("{id:guid}/moves", MoveAsync)
+            .WithName("MoveTask")
+            .WithSummary("Moves a task through the workflow. It is the only way its status changes.")
             .Produces<TaskResponse>()
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
-        tasks.MapPost("{id:guid}/reopen", ReopenAsync)
-            .WithName("ReopenTask")
-            .WithSummary("Reopens a completed task. Repeating it changes nothing.")
-            .Produces<TaskResponse>()
-            .ProducesProblem(StatusCodes.Status404NotFound);
+        tasks.MapGet("{id:guid}/history", HistoryAsync)
+            .WithName("GetTaskHistory")
+            .WithSummary("The changes to a task, newest first.")
+            .Produces<PagedResponse<HistoryResponse>>();
+
+        tasks.MapGet("{id:guid}/feed", FeedAsync)
+            .WithName("GetTaskFeed")
+            .WithSummary("A task's comments and changes together, newest first.")
+            .Produces<PagedResponse<FeedResponse>>();
+
+        tasks.MapGet("{id:guid}/comments", CommentsAsync)
+            .WithName("ListTaskComments")
+            .WithSummary("A task's comments, newest first.")
+            .Produces<PagedResponse<CommentResponse>>();
+
+        tasks.MapPost("{id:guid}/comments", AddCommentAsync)
+            .WithName("AddTaskComment")
+            .WithSummary("Adds a comment.")
+            .Produces<CommentResponse>(StatusCodes.Status201Created)
+            .ProducesValidationProblem();
+
+        tasks.MapPut("{id:guid}/comments/{commentId:guid}", EditCommentAsync)
+            .WithName("EditTaskComment")
+            .WithSummary("Changes a comment's text. Needs its current version.")
+            .Produces<CommentResponse>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        tasks.MapDelete("{id:guid}/comments/{commentId:guid}", DeleteCommentAsync)
+            .WithName("DeleteTaskComment")
+            .WithSummary("Deletes a comment.")
+            .Produces(StatusCodes.Status204NoContent);
 
         tasks.MapDelete("{id:guid}", DeleteAsync)
             .WithName("DeleteTask")
             .WithSummary("Deletes a task.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status404NotFound);
+
+        // A project's recent activity is made of its tasks' history, so this module serves it.
+        api.MapGroup("/projects")
+            .RequireAuthorization()
+            .AddEndpointFilter<NoStoreEndpointFilter>()
+            .MapGet("{id:guid}/activity", ProjectHistoryAsync)
+            .WithName("GetProjectActivity")
+            .WithSummary("The changes to a project's tasks, newest first.")
+            .Produces<PagedResponse<HistoryResponse>>();
 
         return api;
     }
@@ -81,7 +119,9 @@ public static class TaskEndpoints
         [AsParameters] TaskListParameters parameters, ITaskService service, CancellationToken cancellationToken)
     {
         var errors = new ValidationErrors();
-        var sort = QueryParsing.Enum(errors, "sort", "sort", parameters.Sort, TaskSortField.Created);
+        var sort = parameters.Sort is null
+            ? TaskSortField.Default
+            : QueryParsing.Enum(errors, "sort", "sort", parameters.Sort, TaskSortField.Default);
 
         TaskProjectFilter project = parameters.ProjectId switch
         {
@@ -95,20 +135,29 @@ public static class TaskEndpoints
             errors.Add("projectId", "The project must be an identifier or none.");
         }
 
-        TaskPriorityFilter priority = parameters.Priority is null
-            ? new TaskPriorityFilter.Any()
-            : new TaskPriorityFilter.Only(
-                QueryParsing.Enum(errors, "priority", "priority", parameters.Priority, TaskPriority.None));
+        int? priority = null;
+        if (parameters.Priority is { } given)
+        {
+            if (given is ['1' or '2' or '3' or '4' or '5'])
+            {
+                priority = given[0] - '0';
+            }
+            else
+            {
+                errors.Add("priority", "The priority must be a number from 1 to 5.");
+            }
+        }
 
         var query = new TaskListQuery(
-            QueryParsing.Enum(errors, "status", "status", parameters.Status, TaskStatusFilter.All),
+            Statuses(errors, parameters.Status),
             project,
             priority,
             QueryParsing.Enum(errors, "due", "due date filter", parameters.Due, TaskDueWindow.Any),
             QueryParsing.Date(errors, "today", "date given as today", parameters.Today),
             parameters.Q,
             sort,
-            QueryParsing.Direction(errors, parameters.Direction, DefaultDirection(sort)),
+            QueryParsing.Direction(
+                errors, parameters.Direction, sort == TaskSortField.Created ? SortDirection.Descending : SortDirection.Ascending),
             QueryParsing.Page(errors, parameters.Page, parameters.PageSize));
 
         if (errors.HasErrors)
@@ -123,19 +172,48 @@ public static class TaskEndpoints
         return result.ToHttp(page => PagedResponse<TaskResponse>.From(page, TaskResponse.From));
     }
 
+    // "open" (to do, in progress and blocked), "all", or status names separated by commas. All by default.
+    private static List<TaskItemStatus> Statuses(ValidationErrors errors, string? value)
+    {
+        switch (value)
+        {
+            case null or "all":
+                return [];
+            case "open":
+                return [TaskItemStatus.ToDo, TaskItemStatus.InProgress, TaskItemStatus.Blocked];
+        }
+
+        var statuses = new List<TaskItemStatus>();
+        foreach (var name in value.Split(','))
+        {
+            if (EnumNames<TaskItemStatus>.TryParse(name, out var status))
+            {
+                statuses.Add(status);
+            }
+            else
+            {
+                errors.Add("status", $"The status must be open, all, or any of: {EnumNames<TaskItemStatus>.List}.");
+                return [];
+            }
+        }
+
+        return statuses;
+    }
+
     private static async Task<IResult> CreateAsync(
         CreateTaskRequest request, ITaskService service, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
         var errors = new ValidationErrors();
-        var (projectId, priority, dueDate) = ReadValues(errors, request.ProjectId, request.Priority, request.DueDate);
+        var (projectId, dueDate, startDate) = ReadValues(errors, request.ProjectId, request.DueDate, request.StartDate);
         if (errors.HasErrors)
         {
-            TaskRules.Validate(errors, request.Title, request.Description, priority, dueDate);
+            TaskRules.Validate(errors, request.Title, request.Description, request.Priority, startDate, dueDate);
             return TypedResults.ValidationProblem(errors.ToDictionary());
         }
 
         var result = await service.CreateAsync(
-            new CreateTaskCommand(request.Title, request.Description, projectId, priority, dueDate), cancellationToken);
+            new CreateTaskCommand(request.Title, request.Description, projectId, request.Priority, dueDate, startDate),
+            cancellationToken);
         Log(loggerFactory, result, "created");
         return result.ToCreated(TaskResponse.From, task => $"{ApiRoutes.V1}/tasks/{task.Id}");
     }
@@ -151,36 +229,85 @@ public static class TaskEndpoints
         CancellationToken cancellationToken)
     {
         var errors = new ValidationErrors();
-        var (projectId, priority, dueDate) = ReadValues(errors, request.ProjectId, request.Priority, request.DueDate);
+        var (projectId, dueDate, startDate) = ReadValues(errors, request.ProjectId, request.DueDate, request.StartDate);
         if (errors.HasErrors)
         {
-            TaskRules.Validate(errors, request.Title, request.Description, priority, dueDate);
+            TaskRules.Validate(errors, request.Title, request.Description, request.Priority, startDate, dueDate);
             TextRules.RequireVersion(errors, request.Version);
             return TypedResults.ValidationProblem(errors.ToDictionary());
         }
 
         var result = await service.UpdateAsync(
             id,
-            new UpdateTaskCommand(request.Title, request.Description, projectId, priority, dueDate, request.Version),
+            new UpdateTaskCommand(
+                request.Title, request.Description, projectId, request.Priority, dueDate, request.Version, startDate),
             cancellationToken);
         Log(loggerFactory, result, "updated");
         return result.ToHttp(TaskResponse.From);
     }
 
-    private static async Task<IResult> CompleteAsync(
-        Guid id, ITaskService service, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    private static async Task<IResult> MoveAsync(
+        Guid id, MoveTaskRequest request, ITaskService service, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
     {
-        var result = await service.CompleteAsync(id, cancellationToken);
-        Log(loggerFactory, result, "completed");
+        if (request.Move is null || !EnumNames<TaskMove>.TryParse(request.Move, out var move))
+        {
+            return TypedResults.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["move"] = [$"The move must be one of: {EnumNames<TaskMove>.List}."],
+            });
+        }
+
+        var result = await service.MoveAsync(id, new MoveTaskCommand(move, request.Reason), cancellationToken);
+        Log(loggerFactory, result, "moved");
         return result.ToHttp(TaskResponse.From);
     }
 
-    private static async Task<IResult> ReopenAsync(
-        Guid id, ITaskService service, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    private static async Task<IResult> HistoryAsync(
+        Guid id, string? page, string? pageSize, ITaskActivityService service, CancellationToken cancellationToken) =>
+        await PagedAsync(
+            page, pageSize, request => service.HistoryAsync(id, request, cancellationToken), HistoryResponse.From);
+
+    private static async Task<IResult> ProjectHistoryAsync(
+        Guid id, string? page, string? pageSize, ITaskActivityService service, CancellationToken cancellationToken) =>
+        await PagedAsync(
+            page, pageSize, request => service.ProjectHistoryAsync(id, request, cancellationToken), HistoryResponse.From);
+
+    private static async Task<IResult> FeedAsync(
+        Guid id, string? page, string? pageSize, ITaskActivityService service, CancellationToken cancellationToken) =>
+        await PagedAsync(page, pageSize, request => service.FeedAsync(id, request, cancellationToken), FeedResponse.From);
+
+    private static async Task<IResult> CommentsAsync(
+        Guid id, string? page, string? pageSize, ITaskActivityService service, CancellationToken cancellationToken) =>
+        await PagedAsync(page, pageSize, request => service.CommentsAsync(id, request, cancellationToken), CommentResponse.From);
+
+    private static async Task<IResult> AddCommentAsync(
+        Guid id, CommentRequest request, ITaskActivityService service, CancellationToken cancellationToken) =>
+        (await service.AddCommentAsync(id, request.Text, cancellationToken))
+            .ToCreated(CommentResponse.From, comment => $"{ApiRoutes.V1}/tasks/{id}/comments/{comment.Id}");
+
+    private static async Task<IResult> EditCommentAsync(
+        Guid id, Guid commentId, UpdateCommentRequest request, ITaskActivityService service, CancellationToken cancellationToken) =>
+        (await service.EditCommentAsync(id, commentId, request.Text, request.Version, cancellationToken))
+            .ToHttp(CommentResponse.From);
+
+    private static async Task<IResult> DeleteCommentAsync(
+        Guid id, Guid commentId, ITaskActivityService service, CancellationToken cancellationToken) =>
+        (await service.DeleteCommentAsync(id, commentId, cancellationToken)).ToNoContent();
+
+    private static async Task<IResult> PagedAsync<TModel, TResponse>(
+        string? page,
+        string? pageSize,
+        Func<PageRequest, Task<ServiceResult<PagedResult<TModel>>>> load,
+        Func<TModel, TResponse> map)
     {
-        var result = await service.ReopenAsync(id, cancellationToken);
-        Log(loggerFactory, result, "reopened");
-        return result.ToHttp(TaskResponse.From);
+        var errors = new ValidationErrors();
+        var request = QueryParsing.Page(errors, page, pageSize);
+        if (errors.HasErrors)
+        {
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        return (await load(request)).ToHttp(result => PagedResponse<TResponse>.From(result, map));
     }
 
     private static async Task<IResult> DeleteAsync(
@@ -195,8 +322,8 @@ public static class TaskEndpoints
         return result.ToNoContent();
     }
 
-    private static (Guid? ProjectId, TaskPriority? Priority, DateOnly? DueDate) ReadValues(
-        ValidationErrors errors, string? projectId, string? priority, string? dueDate)
+    private static (Guid? ProjectId, DateOnly? DueDate, DateOnly? StartDate) ReadValues(
+        ValidationErrors errors, string? projectId, string? dueDate, string? startDate)
     {
         Guid? project = null;
         if (projectId is not null)
@@ -211,16 +338,11 @@ public static class TaskEndpoints
             }
         }
 
-        TaskPriority? chosen = priority is null
-            ? null
-            : QueryParsing.Enum(errors, "priority", "priority", priority, TaskPriority.None);
-
-        return (project, chosen, QueryParsing.Date(errors, "dueDate", "due date", dueDate));
+        return (
+            project,
+            QueryParsing.Date(errors, "dueDate", "due date", dueDate),
+            QueryParsing.Date(errors, "startDate", "start date", startDate));
     }
-
-    // The useful rows come first: newest, alphabetical, soonest due and most important.
-    private static SortDirection DefaultDirection(TaskSortField sort) =>
-        sort is TaskSortField.Title or TaskSortField.DueDate ? SortDirection.Ascending : SortDirection.Descending;
 
     // The identifier and the outcome only. Titles, descriptions and search text are never logged.
     private static void Log(ILoggerFactory loggerFactory, ServiceResult<TaskModel> result, string outcome)

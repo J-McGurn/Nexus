@@ -13,12 +13,10 @@ public static class TaskRules
     public const int TodayToleranceDays = 2;
 
     public const string InvalidProjectMessage = "Choose one of your projects.";
-
-    public static string DueDateRangeMessage =>
-        $"The due date must be between {TaskItem.DueDateMinimum:yyyy-MM-dd} and {TaskItem.DueDateMaximum:yyyy-MM-dd}.";
+    public const string StartAfterDueMessage = "The start date must be on or before the due date.";
 
     public static (string Title, string? Description) Validate(
-        ValidationErrors errors, string? title, string? description, TaskPriority? priority, DateOnly? dueDate)
+        ValidationErrors errors, string? title, string? description, int? priority, DateOnly? startDate, DateOnly? dueDate)
     {
         var normalisedTitle = TextRules.Normalise(title);
         var normalisedDescription = TextRules.NormaliseOptional(description);
@@ -27,17 +25,64 @@ public static class TaskRules
         TextRules.CheckOptionalText(
             errors, "description", "description", normalisedDescription, TaskItem.DescriptionMaxLength, allowLineBreaks: true);
 
-        if (priority is { } chosen && !Enum.IsDefined(chosen))
+        if (priority is { } chosen && !TaskPriorities.IsValid(chosen))
         {
-            errors.Add("priority", "The priority is not valid.");
+            errors.Add("priority", "The priority must be a number from 1 to 5.");
         }
 
-        if (dueDate is { } due && (due < TaskItem.DueDateMinimum || due > TaskItem.DueDateMaximum))
+        CheckDate(errors, "startDate", "start date", startDate);
+        CheckDate(errors, "dueDate", "due date", dueDate);
+        if (startDate > dueDate)
         {
-            errors.Add("dueDate", DueDateRangeMessage);
+            errors.Add("startDate", StartAfterDueMessage);
         }
 
         return (normalisedTitle, normalisedDescription);
+    }
+
+    /// <summary>Returns the reason to record with a move: null for a move that takes none.</summary>
+    public static string? ValidateMove(ValidationErrors errors, TaskMove move, string? reason)
+    {
+        if (move is not (TaskMove.Block or TaskMove.Cancel))
+        {
+            return null;
+        }
+
+        var text = TextRules.Normalise(reason);
+        if (text.Length == 0)
+        {
+            errors.Add("reason", "Say why.");
+        }
+        else
+        {
+            TextRules.CheckOptionalText(errors, "reason", "reason", text, TaskItem.ReasonMaxLength, allowLineBreaks: true);
+        }
+
+        return text;
+    }
+
+    public static string ValidateComment(ValidationErrors errors, string? text)
+    {
+        var normalised = TextRules.Normalise(text);
+        if (normalised.Length == 0)
+        {
+            errors.Add("text", "Enter a comment.");
+        }
+        else
+        {
+            TextRules.CheckOptionalText(errors, "text", "comment", normalised, TaskComment.TextMaxLength, allowLineBreaks: true);
+        }
+
+        return normalised;
+    }
+
+    /// <summary>Checks that a date given as today is plausible.</summary>
+    public static void CheckToday(ValidationErrors errors, DateOnly today, DateOnly serverToday)
+    {
+        if (Math.Abs(today.DayNumber - serverToday.DayNumber) > TodayToleranceDays)
+        {
+            errors.Add("today", "The date given as today is too far from the current date. Check the clock of this device.");
+        }
     }
 
     /// <summary>Checks a list request and returns the search text, or null when there is no search.</summary>
@@ -47,16 +92,21 @@ public static class TaskRules
 
         if (query.Today is { } today)
         {
-            if (Math.Abs(today.DayNumber - serverToday.DayNumber) > TodayToleranceDays)
-            {
-                errors.Add("today", "The date given as today is too far from the current date. Check the clock of this device.");
-            }
+            CheckToday(errors, today, serverToday);
         }
-        else if (query.Due is TaskDueWindow.Overdue or TaskDueWindow.Today or TaskDueWindow.Upcoming)
+        else if (query.Due is not (TaskDueWindow.Any or TaskDueWindow.None))
         {
             errors.Add("today", "Give today's date to filter by due date.");
         }
 
         return TextRules.CheckSearch(errors, query.Search);
+    }
+
+    private static void CheckDate(ValidationErrors errors, string field, string label, DateOnly? date)
+    {
+        if (date is { } value && (value < TaskItem.DateMinimum || value > TaskItem.DateMaximum))
+        {
+            errors.Add(field, $"The {label} must be between {TaskItem.DateMinimum:yyyy-MM-dd} and {TaskItem.DateMaximum:yyyy-MM-dd}.");
+        }
     }
 }

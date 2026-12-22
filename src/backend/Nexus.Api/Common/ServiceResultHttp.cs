@@ -34,9 +34,17 @@ public static class ServiceResultHttp
     {
         ServiceResult<T>.NotFound => TypedResults.NotFound(),
         ServiceResult<T>.Invalid invalid => TypedResults.ValidationProblem(invalid.Errors),
-        ServiceResult<T>.Conflict => Conflict(),
+        ServiceResult<T>.Conflict { Code: null } => Conflict(),
+        ServiceResult<T>.Conflict refused => Refused(refused.Code, refused.Detail),
         _ => throw new InvalidOperationException($"Unknown result {result.GetType().Name}."),
     };
+
+    private static IResult Refused(string code, string? detail) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status409Conflict,
+            title: "The request does not fit the record as it is now",
+            detail: detail,
+            extensions: new Dictionary<string, object?> { ["code"] = code });
 
     private static IResult Conflict() =>
         TypedResults.Problem(
