@@ -501,6 +501,49 @@ describe('a project’s page', () => {
     expect(column('In progress')).toHaveTextContent('Drag me');
   });
 
+  it('lists the notes the project applies to, set on them or on a folder', async () => {
+    const { api, project } = withProject();
+    const other = api.modules.addProject(me, { name: 'Garden' });
+    const work = api.notes.addFolder(me, {
+      name: 'Work',
+      projectId: project.id,
+    });
+    api.notes.addNote(me, { title: 'Set here', projectId: project.id });
+    api.notes.addNote(me, { title: 'Inherited', folderId: work.id });
+    api.notes.addNote(me, {
+      title: 'Opted out',
+      folderId: work.id,
+      mode: 'none',
+    });
+    api.notes.addNote(me, { title: 'Elsewhere', projectId: other.id });
+    open(project, 'notes');
+
+    const table = await screen.findByRole('table', { name: 'Notes' });
+    expect(
+      within(table)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Inherited', 'Set here']);
+    expect(table).toHaveTextContent('Work');
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Overview',
+      'Board',
+      expect.stringMatching(/^Tasks/),
+      'Notes',
+      'Timeline',
+    ]);
+    await expectNoAccessibilityViolations();
+  });
+
+  it('says when a project has no notes', async () => {
+    const { project } = withProject();
+    open(project, 'notes');
+
+    expect(
+      await screen.findByText('This project has no notes'),
+    ).toBeInTheDocument();
+  });
+
   it('draws a bar for each dated task and lists the undated ones', async () => {
     const { api, project } = withProject();
     const inProject = { projectId: project.id };

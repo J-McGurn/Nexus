@@ -135,7 +135,7 @@ List filters, search, sort and page are read from the query string and written w
 
 The task form offers active projects and the task's current project, even if that is archived or not among the first 200 by name, so that saving never takes a task out of its project. When there are more than 200, the form and the filter say that only the first 200 are listed.
 
-The project page's tabs (`?tab=`) are Overview, Board, Tasks and Timeline. The Tasks tab and the Tasks page are the same component, `TaskBrowser`. Columns are a list of definitions, so that the table can be changed without rewriting it.
+The project page's tabs (`?tab=`) are Overview, Board, Tasks, Notes and Timeline. The Notes tab lists the notes whose effective project is this one, from the note tree. The Tasks tab and the Tasks page are the same component, `TaskBrowser`. Columns are a list of definitions, so that the table can be changed without rewriting it.
 
 What is being typed in a task's comments is kept by `TaskActivity`, so that changing between its tabs does not lose it. An edit keeps the version of the comment it started from: if the comment has changed since, the newer text is shown beside the edit, which cannot be saved over it.
 

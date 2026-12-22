@@ -24,11 +24,12 @@ import {
 } from './api';
 import { ProjectBoard } from './ProjectBoard';
 import { ProjectFormDialog } from './ProjectFormDialog';
+import { ProjectNotes } from './ProjectNotes';
 import { ProjectOverview } from './ProjectOverview';
 import { ProjectTimeline } from './ProjectTimeline';
 import './Projects.css';
 
-const tabIds = ['overview', 'board', 'tasks', 'timeline'] as const;
+const tabIds = ['overview', 'board', 'tasks', 'notes', 'timeline'] as const;
 
 export function ProjectDetailPage() {
   const { projectId = '' } = useParams();
@@ -193,6 +194,7 @@ function ProjectView({
           { id: 'overview', label: 'Overview' },
           { id: 'board', label: 'Board' },
           { id: 'tasks', label: 'Tasks', count: openCount },
+          { id: 'notes', label: 'Notes' },
           { id: 'timeline', label: 'Timeline' },
         ]}
         selected={tab}
@@ -217,6 +219,7 @@ function ProjectView({
               announce={announce}
             />
           )}
+          {tab === 'notes' && <ProjectNotes project={project} />}
           {tab === 'timeline' && <ProjectTimeline project={project} />}
         </div>
       </Tabs>

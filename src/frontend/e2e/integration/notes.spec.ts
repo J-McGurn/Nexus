@@ -233,6 +233,12 @@ test('a folder passes its project down, and deleting the project leaves everythi
     pane(page).getByRole('button', { name: 'Project: Website redesign' }),
   ).toBeVisible();
 
+  await page.goto(`/projects/${project.id}?tab=notes`);
+  await expect(page.getByRole('table', { name: 'Notes' })).toContainText(
+    'Retro',
+  );
+  await page.goBack();
+
   await pane(page)
     .getByRole('button', { name: /^Project: / })
     .click();
