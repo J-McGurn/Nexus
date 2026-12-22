@@ -12,6 +12,8 @@ interface ConfirmDialogProps {
   confirmLabel: string;
   pendingLabel: string;
   pending: boolean;
+  /** Set while the action cannot be taken yet. */
+  disabled?: boolean;
   /** Why the action failed. The dialog stays open so that it can be tried again. */
   error?: string | null;
   onConfirm: () => void;
@@ -26,6 +28,7 @@ export function ConfirmDialog({
   confirmLabel,
   pendingLabel,
   pending,
+  disabled = false,
   error,
   onConfirm,
   onCancel,
@@ -48,7 +51,7 @@ export function ConfirmDialog({
         </Button>
         <Button
           className="button--danger"
-          disabled={pending}
+          disabled={pending || disabled}
           onClick={onConfirm}
         >
           {pending ? pendingLabel : confirmLabel}

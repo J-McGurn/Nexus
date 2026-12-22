@@ -285,6 +285,8 @@ export function DeleteFolderDialog({
   onClose: () => void;
 }) {
   const [summary, setSummary] = useState<FolderDeletion | null>(null);
+  const [countError, setCountError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -295,13 +297,13 @@ export function DeleteFolderDialog({
         if (current) setSummary(value);
       },
       (failure: unknown) => {
-        if (current) setError(message(failure));
+        if (current) setCountError(message(failure));
       },
     );
     return () => {
       current = false;
     };
-  }, [item.id]);
+  }, [item.id, attempt]);
 
   async function confirm() {
     setPending(true);
@@ -320,8 +322,9 @@ export function DeleteFolderDialog({
       title={`Delete “${item.name}”?`}
       confirmLabel="Delete folder"
       pendingLabel="Deleting…"
+      pending={pending}
       // Nothing is deleted before the user has seen what would be.
-      pending={pending || summary === null}
+      disabled={summary === null}
       error={error}
       onConfirm={() => void confirm()}
       onCancel={onClose}
@@ -340,8 +343,21 @@ export function DeleteFolderDialog({
               ` (${sizeText(summary.attachmentBytes)})`}
           </li>
         </ul>
+      ) : countError ? (
+        <FormAlert>
+          <p>What is inside could not be counted. {countError}</p>
+          <Button
+            variant="quiet"
+            onClick={() => {
+              setCountError(null);
+              setAttempt((current) => current + 1);
+            }}
+          >
+            Try again
+          </Button>
+        </FormAlert>
       ) : (
-        !error && <LoadingState label="Counting what is inside…" />
+        <LoadingState label="Counting what is inside…" />
       )}
       {openTabs > 0 && (
         <p>

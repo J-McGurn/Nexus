@@ -60,7 +60,7 @@ src/
 ├── app/                  route table, application shell, primary navigation and appearance dialog
 ├── pages/                one component per route
 ├── features/             one folder per feature: auth, dashboard, notes, preferences, projects, system-status, tasks
-├── shared/               dates, list parameters in the address, sign-out guards and the page announcement hook
+├── shared/               dates, list parameters in the address, sign-out and account-change guards and the page announcement hook
 ├── shared/api/           typed HTTP client, antiforgery token, the loading hook, paging and parsing
 ├── shared/appearance/    theme and accent colour: provider, hook, browser storage and save queue
 ├── shared/ui/            design system components (see Design system below)
@@ -154,7 +154,7 @@ The `notes` feature is loaded on demand, because the editor is the largest part 
 | `NotesPage.tsx` | The two panels, tabs, dialogs and tree actions |
 | `treeModel.ts` | Pure functions over the tree: order, visible rows, drop and keyboard targets. No recursion |
 | `NoteTree.tsx` | The ARIA tree, its keys and drag and drop |
-| `noteSession.ts`, `sessionStore.ts` | One open note and its saving. Kept outside the components, so that leaving Notes loses nothing. Only the account in use saves |
+| `noteSession.ts`, `sessionStore.ts` | One open note and its saving. Kept outside the components, so that leaving Notes loses nothing. Only the signed-in account saves: `AuthProvider` reports each change of account through `shared/signOutGuards.ts` |
 | `storage.ts` | Open tabs, open folders and unsaved drafts, keyed by account |
 | `editor/schema.ts` | The editor's schema, which is exactly what the server accepts, and what a paste is reduced to |
 

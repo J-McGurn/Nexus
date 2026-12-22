@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { clearAntiforgeryToken } from '../../shared/api/antiforgery';
 import { ApiError, setUnauthorizedHandler } from '../../shared/api/http';
+import { changeAccount } from '../../shared/signOutGuards';
 import {
   fetchCurrentUser,
   registerRequest,
@@ -96,6 +97,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ status: 'loading' });
     setAttempt((current) => current + 1);
   }, []);
+
+  // Nothing held for one account may be sent once the session is no longer that account's.
+  const accountId = state.status === 'authenticated' ? state.user.id : null;
+  useEffect(() => changeAccount(accountId), [accountId]);
 
   const value = useMemo(
     () => ({ state, signIn, register, signOut, retry }),

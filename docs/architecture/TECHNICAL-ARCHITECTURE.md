@@ -276,7 +276,7 @@ The decisions are recorded in [ADR-0005](../adr/0005-notes-content-tree-and-proj
 ### Content
 
 - The stored document may hold paragraphs, headings of levels 1 to 3, bulleted, numbered and task lists, tables of at most 10 columns and 50 rows without merged cells, images, attachment blocks and line breaks, with bold, italic, underline, strikethrough, a text size from a fixed list (12 to 48 pixels) and links (`http`, `https` and `mailto` only). Paragraphs and headings are aligned left, centre or right. An image has a width of 10 to 100 percent.
-- A document is at most 1 MB of JSON, 30 levels deep and 20,000 nodes. An image or attachment block names an attachment of the same note. Anything else is refused.
+- A document is at most 1 MB of JSON, 30 levels deep and 20,000 nodes. An image or attachment block names an attachment of the same note. Anything else is refused. In the editor, a paste or drop that would take a table past its limits is left out, and the user is told.
 - Titles are 1 to 200 characters and folder names 1 to 120, after trimming.
 
 ### Project association
@@ -292,15 +292,18 @@ The decisions are recorded in [ADR-0005](../adr/0005-notes-content-tree-and-proj
 ### Saving
 
 - There is no Save button. A change is saved 1.5 seconds after the last one, and no later than 10 seconds after the first unsaved one, and at once on switching notes or tabs, leaving the title, leaving Notes, or the window losing focus.
-- One save for a note is in flight at a time. A failure is retried after 2, 5, 15 and then every 30 seconds. While a change is unsaved, a copy is kept in the browser, and a copy that differs from the server is offered for restore when the note is opened.
+- One save for a note is in flight at a time. A failure is retried after 2, 5, 15 and then every 30 seconds. While a change is unsaved, a copy is kept in the browser, and a copy that differs from the server is offered for restore when the note is opened. If the title or content changed on the server after the copy was written, restoring it asks the same question as a newer version does; a move or renumbering alone does not.
 - A save that meets a newer version reads the note again. If only its position or project changed, the save is sent over the new version. If the title or content changed, nothing is written until the user chooses to reload, keeping their text to copy from, or to replace the other version.
 - Closing a tab saves first, and a tab that cannot be saved stays open. Signing out saves first, and asks before leaving anything unsaved.
+- Only the signed-in account saves. When a session ends, the open notes are held until that account signs in again.
+- Deleting a note or folder also removes any copy of its notes kept in the browser.
 
 ### Attachments
 
 - Images are placed in the text. Other files appear in the text as blocks with their name, type and size. A collapsible list at the foot of the note shows every file, including any that the text no longer refers to.
 - Removing a file asks first, and deletes its bytes. A file that an edit drops from the text is deleted after 24 hours, when its owner next saves or uploads.
 - Upload bodies and the save request are limited to the sizes above before they are read.
+- The quota is checked and the file stored in one serializable transaction, so that uploads sent together cannot exceed it between them.
 
 ## 11. Dashboard architecture
 

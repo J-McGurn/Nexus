@@ -1,11 +1,11 @@
 import { registerSignOutGuard } from '../../shared/signOutGuards';
 import type { Note } from './api';
 import { NoteSession } from './noteSession';
-import { clearWorkspace } from './storage';
+import { clearWorkspace, removeDraft } from './storage';
 
 /*
- * The open notes of each account, held for as long as the page is. Only the account that is using Notes saves: the
- * others are suspended, so that one user's text is never sent with another's session.
+ * The open notes of each account, held for as long as the page is. Only the account that is signed in saves: the
+ * others are suspended, all of them when a session ends, so that one user's text is never sent with another's session.
  */
 
 const summaryOf = (session: NoteSession) => () => {
@@ -66,6 +66,8 @@ export class SessionStore {
 
   close(noteId: string, keepUnsaved = true) {
     this.sessions.get(noteId)?.dispose(keepUnsaved);
+    // A note that was not opened here can still have text kept from before.
+    if (!keepUnsaved) removeDraft(this.accountId, noteId);
     if (this.sessions.delete(noteId)) this.changed();
   }
 
@@ -110,11 +112,12 @@ export function storeFor(accountId: string): SessionStore {
   return store;
 }
 
-export function activate(accountId: string) {
+/** Lets the signed-in account save, and stops every other. With null, all stop. */
+export function activate(accountId: string | null) {
   for (const [id, store] of stores) {
-    if (id !== accountId) store.suspend();
+    if (id === accountId) store.resume();
+    else store.suspend();
   }
-  storeFor(accountId).resume();
 }
 
 /** Forgets every store. For tests, which share this module between cases. */
@@ -128,6 +131,7 @@ export function resetStores() {
 const signOutWait = 10_000;
 
 registerSignOutGuard({
+  accountChanged: activate,
   async beforeSignOut(accountId) {
     const store = stores.get(accountId);
     if (!store) return false;

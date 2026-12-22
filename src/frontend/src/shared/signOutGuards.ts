@@ -1,6 +1,6 @@
 /*
- * What has to happen around signing out, for a feature that holds unsaved work or private data in the browser. A
- * feature registers itself, so that the account menu does not depend on any of them.
+ * What has to happen around signing out and other changes of account, for a feature that holds unsaved work or private
+ * data in the browser. A feature registers itself, so that authentication does not depend on any of them.
  */
 
 export interface SignOutGuard {
@@ -8,6 +8,8 @@ export interface SignOutGuard {
   beforeSignOut: (accountId: string) => Promise<boolean>;
   /** Removes what must not stay behind. */
   signedOut: (accountId: string) => void;
+  /** Told who is signed in, or null when no one is, however that came about, an ended session included. */
+  accountChanged: (accountId: string | null) => void;
 }
 
 const guards = new Set<SignOutGuard>();
@@ -22,6 +24,10 @@ export async function saveBeforeSignOut(accountId: string): Promise<boolean> {
     [...guards].map((guard) => guard.beforeSignOut(accountId)),
   );
   return unsaved.some(Boolean);
+}
+
+export function changeAccount(accountId: string | null) {
+  for (const guard of guards) guard.accountChanged(accountId);
 }
 
 export function finishSignOut(accountId: string) {

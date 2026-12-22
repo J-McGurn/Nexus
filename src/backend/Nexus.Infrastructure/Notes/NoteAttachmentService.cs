@@ -46,32 +46,44 @@ public sealed class NoteAttachmentService(
                 AttachmentRules.FileTooLargeCode, $"{what} can be at most {limit / (1024 * 1024)} MB.");
         }
 
-        var used = await db.NoteAttachments.AsNoTracking()
-            .Where(a => a.OwnerId == ownerId)
-            .SumAsync(a => a.SizeBytes, cancellationToken);
-        if (used + data.LongLength > limits.AccountQuotaBytes)
+        // The sum and the insert are one serializable change, so that uploads sent together cannot each find room that
+        // only one of them has.
+        var added = await SerializableChange.RunAsync<ServiceResult<NoteAttachmentModel>>(
+            db,
+            async token =>
+            {
+                if (!await db.Notes.AsNoTracking().AnyAsync(n => n.OwnerId == ownerId && n.Id == noteId, token))
+                {
+                    // The note was deleted meanwhile.
+                    return new ServiceResult<NoteAttachmentModel>.NotFound();
+                }
+
+                var used = await db.NoteAttachments.AsNoTracking()
+                    .Where(a => a.OwnerId == ownerId)
+                    .SumAsync(a => a.SizeBytes, token);
+                if (used + data.LongLength > limits.AccountQuotaBytes)
+                {
+                    return new ServiceResult<NoteAttachmentModel>.Conflict(
+                        AttachmentRules.QuotaExceededCode,
+                        "Your account has no room for this file. Remove attachments that you no longer need.");
+                }
+
+                var attachment = NoteAttachment.Create(
+                    ownerId, noteId, name, type.Kind, type.ContentType, data.LongLength, time.GetStorableUtcNow());
+                db.NoteAttachments.Add(attachment);
+                db.NoteAttachmentContents.Add(new NoteAttachmentContent(attachment, data));
+                await db.SaveChangesAsync(token);
+                return new ServiceResult<NoteAttachmentModel>.Ok(ToModel(attachment));
+            },
+            () => new ServiceResult<NoteAttachmentModel>.Conflict(),
+            cancellationToken);
+
+        if (added is ServiceResult<NoteAttachmentModel>.Ok)
         {
-            return new ServiceResult<NoteAttachmentModel>.Conflict(
-                AttachmentRules.QuotaExceededCode,
-                "Your account has no room for this file. Remove attachments that you no longer need.");
+            await PurgeUnreferencedAsync(db, ownerId, time.GetStorableUtcNow(), limits, cancellationToken);
         }
 
-        var now = time.GetStorableUtcNow();
-        var attachment = NoteAttachment.Create(ownerId, noteId, name, type.Kind, type.ContentType, data.LongLength, now);
-        db.NoteAttachments.Add(attachment);
-        db.NoteAttachmentContents.Add(new NoteAttachmentContent(attachment, data));
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException exception) when (DatabaseErrors.IsForeignKeyViolation(exception))
-        {
-            // The note was deleted meanwhile.
-            return new ServiceResult<NoteAttachmentModel>.NotFound();
-        }
-
-        await PurgeUnreferencedAsync(db, ownerId, now, limits, cancellationToken);
-        return new ServiceResult<NoteAttachmentModel>.Ok(ToModel(attachment));
+        return added;
     }
 
     public async Task<ServiceResult<NoteAttachmentFile>> GetAsync(

@@ -303,3 +303,85 @@ describe('autosave', () => {
     expect(puts()).toHaveLength(0);
   });
 });
+
+describe('text kept in the browser', () => {
+  /** A session opened anew on the note, as after a reload. */
+  async function reopen(id: string) {
+    vi.useRealTimers();
+    const session = new NoteSession(me, await getNote(id), onSaved);
+    vi.useFakeTimers();
+    return session;
+  }
+
+  /** Text that was typed and never sent, left behind by a page that closed. */
+  async function leftBehind() {
+    const { note, session } = await open();
+    type(session, 'work');
+    session.suspend();
+    session.dispose();
+    return note;
+  }
+
+  it('is still asked about after a reload, while the question has not been answered', async () => {
+    const note = await leftBehind();
+    note.content = textDoc('theirs');
+    api.notes.touch(note);
+
+    const first = await reopen(note.id);
+    first.restoreDraft();
+    await tick(1000);
+    first.dispose();
+    const second = await reopen(note.id);
+    second.restoreDraft();
+    await tick(maxWaitMs);
+
+    expect(second.getState().status).toBe('conflict');
+    expect(puts()).toHaveLength(0);
+    expect(note.content).toEqual(textDoc('theirs'));
+  });
+
+  it('is restored without a question when the note was only moved', async () => {
+    const note = await leftBehind();
+    api.notes.touch(note);
+
+    const session = await reopen(note.id);
+    session.restoreDraft();
+    await tick();
+
+    expect(session.getState().status).toBe('saved');
+    expect(note.content).toEqual(textDoc('work'));
+  });
+
+  it('keeps a project that was changed elsewhere, when the draft did not change it', async () => {
+    const note = await leftBehind();
+    note.mode = 'none';
+    api.notes.touch(note);
+
+    const session = await reopen(note.id);
+    session.restoreDraft();
+    await tick();
+
+    expect(session.getState().status).toBe('saved');
+    expect(note.mode).toBe('none');
+    expect(note.content).toEqual(textDoc('work'));
+  });
+});
+
+describe('a file that has gone', () => {
+  it('is looked for again after a growing pause when the note cannot be read', async () => {
+    const { session } = await open();
+    api.once('PUT', savePath, () =>
+      problem(409, { code: 'attachment_missing' }),
+    );
+    api.once('GET', savePath, () => problem(500));
+
+    type(session, 'x');
+    await tick(debounceMs);
+
+    expect(session.getState().status).toBe('failed');
+    await tick(1999);
+    expect(puts()).toHaveLength(1);
+    await tick(1);
+    expect(puts()).toHaveLength(2);
+  });
+});

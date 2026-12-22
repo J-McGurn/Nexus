@@ -29,7 +29,7 @@ import { FilesContext, type FilesContextValue } from './editor/filesContext';
 import { isAllowedLink } from './editor/links';
 import { LinkDialog } from './editor/LinkDialog';
 import { NoteToolbar } from './editor/NoteToolbar';
-import { noteExtensions } from './editor/schema';
+import { maxTableColumns, maxTableRows, noteExtensions } from './editor/schema';
 import type { NoteSession, SessionState } from './noteSession';
 
 interface Upload {
@@ -158,6 +158,10 @@ export function NoteBody({
         onForeignFiles: () =>
           setNotice(
             'A file from another note was left out. A note shows only its own files.',
+          ),
+        onTableTooLarge: () =>
+          setNotice(
+            `That was left out. A table can have at most ${maxTableRows} rows and ${maxTableColumns} columns.`,
           ),
         onEditLink: () => callbacks.editLink(),
       }),

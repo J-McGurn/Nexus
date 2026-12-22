@@ -8,7 +8,12 @@ import {
   type Attachment,
   type Note,
 } from './api';
-import { plainText, sameContent, withoutFiles } from './content';
+import {
+  plainText,
+  sameContent,
+  textFingerprint,
+  withoutFiles,
+} from './content';
 import { loadDraft, removeDraft, saveDraft, type Draft } from './storage';
 
 /*
@@ -91,6 +96,11 @@ export class NoteSession {
   private version: string;
   /** What the server holds at that version. */
   private base: Snapshot;
+  /**
+   * Set while restored text waits for the user because the note has changed since it was written. The browser's copy
+   * goes on naming what it was written over, so that the question is asked again after a reload.
+   */
+  private origin: Pick<Draft, 'version' | 'base'> | null = null;
   private revision = 0;
   private savedRevision = 0;
   private failures = 0;
@@ -205,7 +215,13 @@ export class NoteSession {
       title: this.state.title,
       content: this.state.content,
       association: this.state.association,
-      version: this.version,
+      ...(this.origin ?? {
+        version: this.version,
+        base: {
+          fingerprint: textFingerprint(this.base.title, this.base.content),
+          association: this.base.association,
+        },
+      }),
     });
     if (!kept) {
       this.set({
@@ -226,7 +242,8 @@ export class NoteSession {
   resume() {
     if (!this.suspended && this.state.status !== 'signedOut') return;
     this.suspended = false;
-    if (this.isDirty() && this.state.status !== 'conflict') {
+    const { status } = this.state;
+    if (this.isDirty() && status !== 'conflict' && status !== 'gone') {
       this.set({ status: 'editing' });
       void this.save();
     }
@@ -272,18 +289,40 @@ export class NoteSession {
     const draft = this.state.draft;
     if (!draft) return;
     this.revision += 1;
-    // Text written over an older version is not saved over a newer one without the user's say.
-    const stale = draft.version !== this.version;
+    // Text written over an older title or text is not saved over a newer one without the user's say.
+    const association = this.associationFor(draft);
+    const stale = association === null;
+    if (stale) this.origin = { version: draft.version, base: draft.base };
     this.set({
       title: draft.title,
       content: draft.content,
-      association: draft.association,
+      association: association ?? draft.association,
       generation: this.state.generation + 1,
       draft: null,
       status: stale ? 'conflict' : 'editing',
     });
     this.keepDraft();
     if (!stale) void this.save();
+  }
+
+  /** The project state to save restored text with, or null when the user has to choose between it and the server. */
+  private associationFor(draft: Draft): AssociationInput | null {
+    if (draft.version === this.version) return draft.association;
+    const { base } = draft;
+    if (
+      !base ||
+      base.fingerprint !== textFingerprint(this.base.title, this.base.content)
+    ) {
+      return null;
+    }
+    // As in `reconcile`: only the side that changed the project is followed.
+    if (sameAssociation(draft.association, base.association)) {
+      return this.base.association;
+    }
+    return sameAssociation(this.base.association, base.association) ||
+      sameAssociation(this.base.association, draft.association)
+      ? draft.association
+      : null;
   }
 
   discardDraft() {
@@ -307,10 +346,11 @@ export class NoteSession {
     const theirs = snapshotOf(server);
     const association = sameAssociation(
       this.state.association,
-      this.base.association,
+      this.origin?.base?.association ?? this.base.association,
     )
       ? theirs.association
       : this.state.association;
+    this.origin = null;
     this.version = server.version;
     this.base = theirs;
     this.revision += 1;
@@ -353,6 +393,7 @@ export class NoteSession {
   private replaceWith(server: Note) {
     const theirs = snapshotOf(server);
     const changed = !sameContent(theirs.content, this.state.content);
+    this.origin = null;
     this.version = server.version;
     this.base = theirs;
     this.savedRevision = this.revision;
@@ -606,8 +647,15 @@ export class NoteSession {
 
   /** A file that the text still refers to is no longer attached, for example after removal in another window. */
   private async dropMissingFiles() {
-    const server = await this.fetch();
-    if (!server) return;
+    let server: Note;
+    try {
+      server = await getNote(this.noteId);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) this.markGone();
+      // With a growing pause, and a Retry button, rather than at once again.
+      else this.failLater('The note could not be saved.');
+      return;
+    }
     const held = new Set(server.attachments.map((item) => item.id));
     const content = withoutFiles(this.state.content, (id) => held.has(id));
     this.revision += 1;

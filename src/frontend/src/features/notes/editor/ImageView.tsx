@@ -1,5 +1,9 @@
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
-import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { Button } from '../../../shared/ui/Button';
 import { Icon } from '../../../shared/ui/Icon';
 import { attachmentUrl } from '../api';
@@ -20,11 +24,14 @@ export function ImageView({
   const { noteId, attachments, readOnly, requestRemove } = useFiles();
   const id = String(node.attrs.attachmentId);
   const attachment = attachments.find((item) => item.id === id);
-  const width = node.attrs.width as number | null;
+  // While the corner is dragged, the width is only shown. The note changes once, when it is let go, so that one
+  // resize is one step to undo.
+  const [dragged, setDragged] = useState<number | null>(null);
+  const width = dragged ?? (node.attrs.width as number | null);
   const frame = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
 
-  // Setting the one attribute leaves the image selected, so that the handle stays for the rest of the drag.
+  // Setting the one attribute leaves the image selected.
   function setWidth(value: number) {
     const position = getPos();
     if (position === undefined) return;
@@ -42,13 +49,17 @@ export function ImageView({
     const handle = event.currentTarget;
     handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
+    let next: number | null = null;
     const move = (moved: PointerEvent) => {
-      setWidth(clampWidth(((from + moved.clientX - startX) / container) * 100));
+      next = clampWidth(((from + moved.clientX - startX) / container) * 100);
+      setDragged(next);
     };
-    const end = () => {
+    const end = (ended: PointerEvent) => {
       handle.removeEventListener('pointermove', move);
       handle.removeEventListener('pointerup', end);
       handle.removeEventListener('pointercancel', end);
+      setDragged(null);
+      if (ended.type === 'pointerup' && next !== null) setWidth(next);
     };
     handle.addEventListener('pointermove', move);
     handle.addEventListener('pointerup', end);

@@ -1,7 +1,13 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Editor, JSONContent } from '@tiptap/core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { expectNoAccessibilityViolations } from '../../test/axe';
 import {
   defaultAccount,
@@ -888,6 +894,264 @@ describe('projects', () => {
         within(pane()).getByRole('button', { name: 'Project: None' }),
       ).toBeInTheDocument(),
     );
+  });
+});
+
+describe('one account at a time', () => {
+  async function signInAs(
+    user: ReturnType<typeof userEvent.setup>,
+    account: typeof defaultAccount,
+  ) {
+    await user.type(screen.getByLabelText(/Email address/), account.email);
+    await user.type(screen.getByLabelText(/^Password/), account.password);
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await screen.findByRole('main', {}, patient);
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).not.toHaveTextContent('sign-in'),
+    );
+  }
+
+  /** Types, and lets the session end before the text is sent, which happens on leaving Notes. */
+  async function expireWithUnsavedText(
+    user: ReturnType<typeof userEvent.setup>,
+  ) {
+    const seeded = seed();
+    renderApp(`/notes/${seeded.ideas.id}`);
+    await tree();
+    await write('private words');
+    seeded.api.expireSession();
+    await user.click(screen.getByRole('link', { name: 'Home' }));
+    await screen.findByRole('heading', { level: 1, name: 'Sign in' }, patient);
+    return seeded;
+  }
+
+  const lookAway = () =>
+    act(async () => {
+      window.dispatchEvent(new Event('blur'));
+    });
+
+  it('never sends the text of an ended session under the next account', async () => {
+    const user = userEvent.setup();
+    const { api } = await expireWithUnsavedText(user);
+    const sent = puts(api).length;
+
+    await signInAs(user, otherAccount);
+    await lookAway();
+
+    expect(puts(api)).toHaveLength(sent);
+  });
+
+  it('saves it once the same account is signed in again', async () => {
+    const user = userEvent.setup();
+    const { ideas } = await expireWithUnsavedText(user);
+
+    await signInAs(user, defaultAccount);
+
+    await waitFor(() =>
+      expect(ideas.content).toEqual(textDoc('private words')),
+    );
+  });
+});
+
+describe('what a deleted note leaves behind', () => {
+  const draftKey = (id: string) => `nexus.notes.draft.${me}.${id}`;
+  const keep = (id: string) =>
+    window.localStorage.setItem(draftKey(id), '{"title":"Kept"}');
+
+  it('removes the kept text of a note that was never opened', async () => {
+    const user = userEvent.setup();
+    const { ideas } = seed();
+    keep(ideas.id);
+    renderApp('/notes');
+    await tree();
+
+    row('Note Ideas').focus();
+    await user.keyboard('{Delete}');
+    await user.click(screen.getByRole('button', { name: 'Delete note' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(window.localStorage.getItem(draftKey(ideas.id))).toBeNull();
+  });
+
+  it('removes the kept text of the notes inside a deleted folder', async () => {
+    const user = userEvent.setup();
+    const { retro } = seed();
+    keep(retro.id);
+    renderApp('/notes');
+    await tree();
+
+    row('Folder Work').focus();
+    await user.keyboard('{Delete}');
+    const dialog = screen.getByRole('dialog');
+    await within(dialog).findByText('1 note');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Delete folder' }),
+    );
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(window.localStorage.getItem(draftKey(retro.id))).toBeNull();
+  });
+});
+
+describe('a change made elsewhere', () => {
+  it('names a tab that is not on screen as the tree does', async () => {
+    const user = userEvent.setup();
+    const { api, reading, work } = seed();
+    renderApp(`/notes/${reading.id}`);
+    await tree();
+    await titleField();
+    await user.click(row('Note Ideas'));
+    await waitFor(() => expect(openTabs()).toHaveLength(2));
+
+    reading.title = 'Books';
+    api.notes.touch(reading);
+    // Any change made here reads the tree again.
+    row('Folder Work').focus();
+    await user.keyboard('{F2}Office{Enter}');
+    await waitFor(() => expect(work.name).toBe('Office'));
+
+    await waitFor(
+      () => expect(openTabs()).toEqual(['Books', 'Ideas']),
+      patient,
+    );
+    expect(row('Note Books')).toBeInTheDocument();
+  });
+});
+
+describe('counting what a folder holds', () => {
+  it('waits without claiming to delete, and can be tried again', async () => {
+    const user = userEvent.setup();
+    const { api } = seed();
+    renderApp('/notes');
+    await tree();
+    api.once('GET', /deletion-summary/, () => {
+      throw new TypeError('Failed to fetch');
+    });
+
+    row('Folder Work').focus();
+    await user.keyboard('{Delete}');
+    const dialog = screen.getByRole('dialog');
+
+    expect(
+      await within(dialog).findByText(/could not be counted/),
+    ).toBeVisible();
+    const confirm = within(dialog).getByRole('button', {
+      name: 'Delete folder',
+    });
+    expect(confirm).toBeDisabled();
+    await user.click(within(dialog).getByRole('button', { name: 'Try again' }));
+
+    expect(await within(dialog).findByText('1 note')).toBeVisible();
+    expect(confirm).toBeEnabled();
+  });
+});
+
+describe('table limits', () => {
+  const table = (rows: number, columns: number) =>
+    `<table>${`<tr>${'<td>x</td>'.repeat(columns)}</tr>`.repeat(rows)}</table>`;
+  const paste = (current: Editor, html: string) =>
+    act(() => {
+      current.view.pasteHTML(html, new Event('paste') as ClipboardEvent);
+    });
+  const tables = (current: Editor) =>
+    current.getJSON().content!.filter((node) => node.type === 'table');
+
+  it('leaves out a pasted table that a note cannot hold, and says so', async () => {
+    const { ideas } = seed();
+    renderApp(`/notes/${ideas.id}`);
+    await tree();
+    const current = await editor();
+
+    paste(current, table(51, 2));
+    paste(current, table(2, 11));
+
+    expect(tables(current)).toHaveLength(0);
+    expect(
+      within(pane()).getByText(/at most 50 rows and 10 columns/),
+    ).toBeVisible();
+    paste(current, table(50, 10));
+    expect(tables(current)).toHaveLength(1);
+  });
+
+  it('lets a table that is already too large be made smaller', async () => {
+    const { api, ideas } = seed();
+    const cell = { type: 'tableCell', content: [{ type: 'paragraph' }] };
+    api.notes.notes.find((note) => note.id === ideas.id)!.content = {
+      type: 'doc',
+      content: [
+        {
+          type: 'table',
+          content: [{ type: 'tableRow', content: Array(12).fill(cell) }],
+        },
+      ],
+    };
+    renderApp(`/notes/${ideas.id}`);
+    await tree();
+    const current = await editor();
+
+    act(() => {
+      current.chain().setTextSelection(4).deleteColumn().run();
+    });
+
+    expect(current.state.doc.firstChild!.firstChild!.childCount).toBe(11);
+  });
+});
+
+describe('resizing an image', () => {
+  it('changes the note once, when the corner is let go', async () => {
+    const { ideas } = seed();
+    const id = '00000000-0000-7000-8000-000000000999';
+    ideas.attachments.push({
+      id,
+      fileName: 'sketch.png',
+      kind: 'image',
+      contentType: 'image/png',
+      sizeBytes: 3,
+      createdUtc: '2026-01-01T12:00:00.000Z',
+    });
+    ideas.content = {
+      type: 'doc',
+      content: [
+        { type: 'image', attrs: { attachmentId: id } },
+        { type: 'paragraph' },
+      ],
+    };
+    renderApp(`/notes/${ideas.id}`);
+    await tree();
+    const current = await editor();
+    // jsdom lays nothing out, so the widths that a drag is worked out from are given.
+    const width = vi
+      .spyOn(Element.prototype, 'clientWidth', 'get')
+      .mockReturnValue(1000);
+    const box = vi
+      .spyOn(HTMLImageElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 1000, 500));
+    const widthOfImage = () =>
+      current.getJSON().content![0]!.attrs!.width as number | null;
+
+    act(() => {
+      current.commands.setNodeSelection(0);
+    });
+    const handle = await waitFor(() => {
+      const element = pane().querySelector<HTMLElement>('.note-image-handle');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    handle.setPointerCapture = () => {};
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 1000 });
+    for (const clientX of [900, 800, 700, 600, 500]) {
+      fireEvent.pointerMove(handle, { pointerId: 1, clientX });
+    }
+    expect(widthOfImage()).toBeNull();
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 500 });
+
+    expect(widthOfImage()).toBe(50);
+    act(() => {
+      current.commands.undo();
+    });
+    expect(widthOfImage()).toBeNull();
+    width.mockRestore();
+    box.mockRestore();
   });
 });
 

@@ -28,6 +28,8 @@ export interface SchemaHooks {
   holds: (attachmentId: string) => boolean;
   /** Told when a paste held files of another note, which were left out. */
   onForeignFiles: () => void;
+  /** Told when a change was left out because it made a table larger than a note can hold. */
+  onTableTooLarge: () => void;
   onEditLink: () => void;
 }
 
@@ -230,12 +232,44 @@ const NotePaste = Extension.create<{ hooks: SchemaHooks | null }>({
   },
 });
 
+/** How many rows and columns the tables of a document have beyond their limits. */
+function tableExcess(document: DocumentNode): number {
+  let excess = 0;
+  document.descendants((node) => {
+    if (node.type.name !== 'table') return !node.isTextblock;
+    let columns = 0;
+    node.forEach((row) => {
+      columns = Math.max(columns, row.childCount);
+    });
+    excess += Math.max(0, node.childCount - maxTableRows);
+    excess += Math.max(0, columns - maxTableColumns);
+    return false;
+  });
+  return excess;
+}
+
 /** Keeps lists and tables within their limits, and adds the two shortcuts the editor's parts do not have. */
 const NoteKeys = Extension.create<{ hooks: SchemaHooks | null }>({
   name: 'noteKeys',
   // Before the list and table keys.
   priority: 1000,
   addOptions: () => ({ hooks: null }),
+  addProseMirrorPlugins() {
+    const { hooks } = this.options;
+    return [
+      new Plugin({
+        // A paste or a drop can bring a large table, or grow the one that pasted cells land in. Such a change is
+        // left out whole. One that does not add to the excess passes, so that a table can still be made smaller.
+        filterTransaction: (transaction, state) => {
+          if (!transaction.docChanged) return true;
+          const excess = tableExcess(transaction.doc);
+          if (excess === 0 || excess <= tableExcess(state.doc)) return true;
+          hooks?.onTableTooLarge();
+          return false;
+        },
+      }),
+    ];
+  },
   addKeyboardShortcuts() {
     return {
       Tab: () => {

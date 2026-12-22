@@ -150,6 +150,24 @@ public sealed class NoteAttachmentApiTests : IDisposable
     }
 
     [Fact]
+    public async Task Uploads_sent_together_cannot_pass_the_quota_between_them()
+    {
+        await using var factory = new NexusApiFactory(TestDatabase.ConnectionString);
+        factory.Settings["Notes:Attachments:AccountQuotaBytes"] = "250";
+        var (client, userId) = await factory.NewUserAsync();
+        var note = await client.CreateNoteAsync("Note");
+
+        var responses = await Task.WhenAll(
+            Enumerable.Range(0, 12).Select(_ => client.UploadAsync(note.Id, "a.pdf", Pdf(100))));
+
+        // There is room for two.
+        var stored = await CountAsync(userId);
+        Assert.InRange(stored, 1L, 2L);
+        Assert.Equal(stored, responses.LongCount(r => r.StatusCode == HttpStatusCode.Created));
+        Assert.All(responses, r => Assert.True(r.StatusCode is HttpStatusCode.Created or HttpStatusCode.Conflict));
+    }
+
+    [Fact]
     public async Task Uploads_are_limited_for_each_user_on_their_own()
     {
         await using var factory = new NexusApiFactory(TestDatabase.ConnectionString) { RelaxRateLimits = false };

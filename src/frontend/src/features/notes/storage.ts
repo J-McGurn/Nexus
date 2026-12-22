@@ -21,6 +21,17 @@ export interface Draft {
   association: AssociationInput;
   /** The version of the note that the text was written over. */
   version: string;
+  /**
+   * What the note held at that version. A version also moves when the note is only moved or renumbered, and this tells
+   * that apart from a change to the note itself.
+   */
+  base?: DraftBase;
+}
+
+export interface DraftBase {
+  /** Stands for the title and text. */
+  fingerprint: string;
+  association: AssociationInput;
 }
 
 const workspaceKey = (accountId: string) => `${prefix}workspace.${accountId}`;
@@ -80,12 +91,23 @@ export function clearWorkspace(accountId: string) {
 
 export function loadDraft(accountId: string, noteId: string): Draft | null {
   const value = read(draftKey(accountId, noteId)) as Partial<Draft> | null;
-  return typeof value?.title === 'string' &&
-    typeof value.version === 'string' &&
-    value.content?.type === 'doc' &&
-    typeof value.association?.mode === 'string'
-    ? (value as Draft)
-    : null;
+  if (
+    typeof value?.title !== 'string' ||
+    typeof value.version !== 'string' ||
+    value.content?.type !== 'doc' ||
+    typeof value.association?.mode !== 'string'
+  ) {
+    return null;
+  }
+  const { base } = value;
+  return {
+    ...(value as Draft),
+    base:
+      typeof base?.fingerprint === 'string' &&
+      typeof base.association?.mode === 'string'
+        ? base
+        : undefined,
+  };
 }
 
 export function saveDraft(

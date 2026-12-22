@@ -229,7 +229,10 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
     for (const session of store.getSessions()) {
       const note = tree.notes.find((item) => item.id === session.noteId);
       if (!note) void session.verify();
-      else if (note.id === noteId) void session.refresh(note.version);
+      // A note that is not on screen is read only when the tree names it differently, so that its tab does too.
+      else if (note.id === noteId || note.title !== session.getState().title) {
+        void session.refresh(note.version);
+      }
     }
   }, [tree, noteId, store]);
 
@@ -578,10 +581,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
       }
     }
     setDialog(null);
-    removeTabs(
-      inside.filter((note) => workspace.tabs.includes(note)),
-      false,
-    );
+    removeTabs(inside, false);
     setSelectedId(null);
     await reload();
     announce(`Deleted “${name}” and everything in it.`);
