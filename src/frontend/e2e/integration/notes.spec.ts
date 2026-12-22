@@ -26,14 +26,16 @@ const png = Buffer.from(
 
 async function newFolder(page: Page, name: string, inside?: string) {
   if (inside) await row(page, `Folder ${inside}`).focus();
-  await page.getByRole('button', { name: 'New folder' }).click();
+  await page.getByRole('button', { name: 'New note or folder' }).click();
+  await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.getByRole('textbox', { name: 'Folder name' }).fill(name);
   await page.keyboard.press('Enter');
   await expect(row(page, `Folder ${name}`)).toBeVisible();
 }
 
 async function newNote(page: Page, name: string) {
-  await page.getByRole('button', { name: 'New note' }).click();
+  await page.getByRole('button', { name: 'New note or folder' }).click();
+  await page.getByRole('menuitem', { name: 'New note' }).click();
   await expect(title(page)).toBeFocused();
   await page.keyboard.type(name);
   await page.keyboard.press('Enter');
@@ -74,9 +76,16 @@ test('folders, notes and formatting are kept, and a folder is deleted with every
   await expect(link.getByText(/starts with https/)).toBeVisible();
   await link.getByLabel('Link address').fill('https://example.com/board');
   await link.getByRole('button', { name: 'Save link' }).click();
+  // The closing dialog gives focus back to its button, after which the text can take it.
+  await expect(link).toBeHidden();
+  await editor(page).getByText('The pipeline ran.').click({ clickCount: 3 });
+  await tool(page, 'Increase font size').click();
   await saved(page);
 
   await page.reload();
+  await expect(editor(page).locator('[data-font-size="18"]')).toHaveText(
+    'The pipeline ran.',
+  );
   await expect(row(page, 'Note Retro')).toHaveAttribute('aria-level', '3');
   await expect(editor(page).locator('h2')).toHaveText('Actions');
   await expect(editor(page).getByRole('checkbox')).toBeChecked();
@@ -193,6 +202,15 @@ test('images are resized in the text, and files are downloaded and removed', asy
   await page.reload();
   await expect(image).toBeVisible();
   await expect(editor(page).locator('.note-file')).toHaveCount(0);
+
+  // The cross on a selected image removes it.
+  await image.click();
+  await pane(page)
+    .getByRole('button', { name: 'Remove image sketch.png' })
+    .click();
+  await page.getByRole('button', { name: 'Delete file' }).click();
+  await expect(image).toHaveCount(0);
+  await saved(page);
 });
 
 test('a folder passes its project down, and deleting the project leaves everything with no project', async ({
@@ -211,27 +229,35 @@ test('a folder passes its project down, and deleting the project leaves everythi
   await page.getByRole('menuitem', { name: 'Associate with project…' }).click();
   await page.getByRole('radio', { name: 'A project' }).check();
   await page.getByRole('button', { name: 'Save' }).click();
-  await expect(pane(page)).toContainText(
-    'Website redesign (inherited from Work)',
-  );
+  await expect(
+    pane(page).getByRole('button', { name: 'Project: Website redesign' }),
+  ).toBeVisible();
 
-  await pane(page).getByRole('button', { name: 'Properties' }).click();
+  await pane(page)
+    .getByRole('button', { name: /^Project: / })
+    .click();
   await page.getByRole('radio', { name: 'No project' }).check();
   await page.getByRole('button', { name: 'Save' }).click();
-  await expect(pane(page)).toContainText('None (set here)');
-  await pane(page).getByRole('button', { name: 'Properties' }).click();
+  await expect(
+    pane(page).getByRole('button', { name: 'Project: None' }),
+  ).toBeVisible();
+  await pane(page)
+    .getByRole('button', { name: /^Project: / })
+    .click();
   await page.getByRole('radio', { name: /^Inherit from folder/ }).check();
   await page.getByRole('button', { name: 'Save' }).click();
-  await expect(pane(page)).toContainText(
-    'Website redesign (inherited from Work)',
-  );
+  await expect(
+    pane(page).getByRole('button', { name: 'Project: Website redesign' }),
+  ).toBeVisible();
 
   expect(
     (await send(page, 'DELETE', `/api/v1/projects/${project.id}`)).status(),
   ).toBe(204);
   await page.reload();
 
-  await expect(pane(page)).toContainText('Project: None');
+  await expect(
+    pane(page).getByRole('button', { name: 'Project: None' }),
+  ).toBeVisible();
   await expect(editor(page)).toContainText('Kept whatever happens.');
   await expect(
     row(page, 'Folder Work, none: No project (set here)'),

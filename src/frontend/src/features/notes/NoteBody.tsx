@@ -1,7 +1,15 @@
 import type { Editor } from '@tiptap/core';
-import { NodeSelection, TextSelection } from '@tiptap/pm/state';
+import { GapCursor } from '@tiptap/pm/gapcursor';
+import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+} from 'react';
 import { ApiError } from '../../shared/api/http';
 import { Button } from '../../shared/ui/Button';
 import { ConfirmDialog } from '../../shared/ui/ConfirmDialog';
@@ -113,6 +121,8 @@ interface NoteBodyProps {
   readOnly: boolean;
   /** Given the editor, so that the title field can move the caret into the text. */
   onEditor: (editor: Editor | null) => void;
+  /** The title and what goes with it, shown between the toolbar and the text. */
+  children: ReactNode;
 }
 
 /**
@@ -124,6 +134,7 @@ export function NoteBody({
   state,
   readOnly,
   onEditor,
+  children,
 }: NoteBodyProps) {
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [linkHref, setLinkHref] = useState<string | null>(null);
@@ -131,6 +142,8 @@ export function NoteBody({
   const [removePending, setRemovePending] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // A deleted file is gone from the page, so that is only spoken.
+  const [deleted, setDeleted] = useState('');
   const imageInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const nextUpload = useRef(0);
@@ -186,6 +199,18 @@ export function NoteBody({
         window.open(href, '_blank', 'noopener,noreferrer');
         return true;
       },
+    },
+    // A file at the very start of a note would begin selected without showing it, and a click would then change
+    // nothing, so its controls would never appear.
+    onCreate: ({ editor: current }) => {
+      const { doc, selection } = current.state;
+      if (!(selection instanceof NodeSelection)) return;
+      const start = doc.resolve(0);
+      current.view.dispatch(
+        current.state.tr.setSelection(
+          Selection.findFrom(start, 1, true) ?? new GapCursor(start),
+        ),
+      );
     },
     onUpdate: ({ editor: current }) =>
       session.edit({ content: current.getJSON() }),
@@ -289,7 +314,7 @@ export function NoteBody({
     removeFileNodes(editor, removing.id);
     setRemovePending(false);
     setRemoving(null);
-    setNotice(`Deleted ${removing.fileName}.`);
+    setDeleted(`Deleted ${removing.fileName}.`);
     void session.flush();
   }
 
@@ -310,6 +335,7 @@ export function NoteBody({
         onImage={() => imageInput.current?.click()}
         onFile={() => fileInput.current?.click()}
       />
+      {children}
       <input
         ref={imageInput}
         type="file"
@@ -356,6 +382,9 @@ export function NoteBody({
           ))}
         </ul>
       )}
+      <p className="visually-hidden" role="status">
+        {deleted}
+      </p>
       {notice && (
         <p className="note-inline-notice" role="status">
           {notice}

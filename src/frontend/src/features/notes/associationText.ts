@@ -11,6 +11,15 @@ export function associationText(association: ProjectAssociation): string {
   return `${effective.projectName} (inherited from ${effective.sourceFolderName})`;
 }
 
+/** The name of the project that applies to a note, however it came to apply. */
+export function projectLabel(association: ProjectAssociation | null): string {
+  const name = association?.effective.projectName;
+  if (!name) return 'None';
+  return association.mode === 'project' && association.projectArchived
+    ? `${name} (archived)`
+    : name;
+}
+
 /** A short marker for the tree: the project that applies, and whether it is set here. */
 export function associationMarker(
   association: ProjectAssociation,

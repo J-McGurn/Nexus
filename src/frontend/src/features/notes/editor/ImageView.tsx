@@ -1,18 +1,20 @@
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { Button } from '../../../shared/ui/Button';
+import { Icon } from '../../../shared/ui/Icon';
 import { attachmentUrl } from '../api';
 import { useFiles } from './filesContext';
-import { clampWidth, widthStep } from './imageWidth';
+import { clampWidth } from './imageWidth';
 
 /**
  * An image in the text. Its width is a share of the text's width. When it is selected, it can be resized by dragging
- * its corner, with the buttons below it, or with Shift and the arrow keys.
+ * its corner or with Shift and the arrow keys, and removed with the button on its other corner.
  */
 export function ImageView({
   node,
   selected,
-  updateAttributes,
+  editor,
+  getPos,
   deleteNode,
 }: NodeViewProps) {
   const { noteId, attachments, readOnly, requestRemove } = useFiles();
@@ -21,6 +23,16 @@ export function ImageView({
   const width = node.attrs.width as number | null;
   const frame = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
+
+  // Setting the one attribute leaves the image selected, so that the handle stays for the rest of the drag.
+  function setWidth(value: number) {
+    const position = getPos();
+    if (position === undefined) return;
+    editor.commands.command(({ tr }) => {
+      tr.setNodeAttribute(position, 'width', value);
+      return true;
+    });
+  }
 
   function startResize(event: ReactPointerEvent<HTMLSpanElement>) {
     const container = frame.current?.parentElement?.clientWidth ?? 0;
@@ -31,9 +43,7 @@ export function ImageView({
     handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
     const move = (moved: PointerEvent) => {
-      updateAttributes({
-        width: clampWidth(((from + moved.clientX - startX) / container) * 100),
-      });
+      setWidth(clampWidth(((from + moved.clientX - startX) / container) * 100));
     };
     const end = () => {
       handle.removeEventListener('pointermove', move);
@@ -72,45 +82,26 @@ export function ImageView({
           data-drag-handle
         />
         {selected && !readOnly && (
-          <span
-            className="note-image-handle"
-            aria-hidden="true"
-            onPointerDown={startResize}
-          />
+          <>
+            <button
+              type="button"
+              className="note-image-remove"
+              aria-label={`Remove image ${attachment.fileName}`}
+              title="Remove image"
+              contentEditable={false}
+              onClick={() => requestRemove(id)}
+            >
+              <Icon name="close" />
+            </button>
+            <span
+              className="note-image-handle"
+              title="Drag to resize"
+              aria-hidden="true"
+              onPointerDown={startResize}
+            />
+          </>
         )}
       </div>
-      {selected && !readOnly && (
-        <div
-          className="note-image-actions"
-          role="group"
-          aria-label={`Size of ${attachment.fileName}`}
-          contentEditable={false}
-        >
-          <Button
-            variant="quiet"
-            onClick={() =>
-              updateAttributes({
-                width: clampWidth((width ?? 100) - widthStep),
-              })
-            }
-          >
-            Smaller
-          </Button>
-          <Button
-            variant="quiet"
-            onClick={() =>
-              updateAttributes({
-                width: clampWidth((width ?? 100) + widthStep),
-              })
-            }
-          >
-            Larger
-          </Button>
-          <Button variant="quiet" onClick={() => requestRemove(id)}>
-            Remove image
-          </Button>
-        </div>
-      )}
     </NodeViewWrapper>
   );
 }

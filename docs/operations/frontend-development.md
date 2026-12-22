@@ -143,7 +143,7 @@ A task's status changes only through `MoveControls` or by dragging a card on the
 
 The full task page is inside the application shell, with breadcrumbs above the task's title. `app/FocusOnNavigation.tsx` moves focus to the new page's `main` after any navigation.
 
-On the Tasks page, project pages and the task page, a confirmation of a change (a task created, saved or moved, a comment added, a project archived) goes to a visually hidden `role="status"` region, so it is announced but not shown: what changed is already on the page. A message is shown when the page gives no other sign, such as the link copied by Share, a problem, a card dropped on a column it cannot move to, or a new task that the filters or page leave out of the table. The Projects page shows its messages.
+On the Tasks page, project pages, the task page and Notes, a confirmation of a change (a task created, saved or moved, a comment added, a project archived, a note or folder moved or deleted) goes to a visually hidden `role="status"` region, so it is announced but not shown: what changed is already on the page. A message is shown when the page gives no other sign, such as the link copied by Share, a problem, a card dropped on a column it cannot move to, or a new task that the filters or page leave out of the table. The Projects page shows its messages.
 
 ### Notes
 

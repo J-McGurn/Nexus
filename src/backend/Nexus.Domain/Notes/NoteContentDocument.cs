@@ -36,6 +36,9 @@ public static class NoteContentDocument
 
     private static readonly string[] Alignments = ["left", "center", "right"];
 
+    /// <summary>The text sizes the editor offers, in pixels.</summary>
+    private static readonly int[] FontSizes = [12, 14, 16, 18, 20, 24, 28, 32, 40, 48];
+
     private static readonly string[] BlockTypes =
         ["paragraph", "heading", "bulletList", "orderedList", "taskList", "table", "image", "attachment"];
 
@@ -279,6 +282,13 @@ public static class NoteContentDocument
                         break;
                     case "link":
                         Link(attrs);
+                        break;
+                    case "fontSize":
+                        Only(attrs, "size");
+                        Require(attrs.TryGetValue("size", out var size)
+                            && size.ValueKind == JsonValueKind.Number
+                            && size.TryGetInt32(out var pixels)
+                            && FontSizes.Contains(pixels));
                         break;
                     default:
                         throw new RefusedException("The note uses formatting that is not allowed.");

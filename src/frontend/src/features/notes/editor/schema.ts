@@ -1,4 +1,4 @@
-import { Extension, Node, type Extensions } from '@tiptap/core';
+import { Extension, Mark, Node, type Extensions } from '@tiptap/core';
 import Link from '@tiptap/extension-link';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { TableKit, TableCell, TableHeader } from '@tiptap/extension-table';
@@ -9,6 +9,7 @@ import { ReactNodeViewRenderer } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { isFileNode } from '../content';
 import { FileBlockView } from './FileBlockView';
+import { fontSizes } from './fontSize';
 import { ImageView } from './ImageView';
 import { clampWidth, widthStep } from './imageWidth';
 import { isAllowedLink } from './links';
@@ -112,6 +113,35 @@ const NoteFile = Node.create({
   parseHTML: () => [{ tag: 'div[data-attachment-id]' }],
   renderHTML: ({ HTMLAttributes }) => ['div', HTMLAttributes],
   addNodeView: () => ReactNodeViewRenderer(FileBlockView),
+});
+
+/** Text given a size of its own. Only a size from the list is read back, so a pasted page cannot bring others. */
+const NoteFontSize = Mark.create({
+  name: 'fontSize',
+
+  addAttributes() {
+    return {
+      size: {
+        default: null,
+        parseHTML: (element) => Number(element.getAttribute('data-font-size')),
+        renderHTML: (attributes) => ({
+          'data-font-size': String(attributes.size),
+          style: `font-size: ${(attributes.size as number) / 16}rem`,
+        }),
+      },
+    };
+  },
+
+  parseHTML: () => [
+    {
+      tag: 'span[data-font-size]',
+      getAttrs: (element) =>
+        fontSizes.includes(Number(element.getAttribute('data-font-size')))
+          ? null
+          : false,
+    },
+  ],
+  renderHTML: ({ HTMLAttributes }) => ['span', HTMLAttributes, 0],
 });
 
 /** A link keeps its address and nothing else that a pasted page might give it. */
@@ -251,6 +281,7 @@ export function noteExtensions(hooks: SchemaHooks): Extensions {
       heading: { levels: [1, 2, 3] },
     }),
     NoteLink,
+    NoteFontSize,
     TableKit.configure({
       table: { resizable: false },
       tableCell: false,

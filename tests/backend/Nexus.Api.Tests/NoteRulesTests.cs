@@ -28,7 +28,7 @@ public sealed class NoteRulesTests
         var json = Doc(
             $$"""{"type":"heading","attrs":{"textAlign":"center","level":2},"content":[{{Text("Plan")}}]}""",
             Paragraph(
-                Text("bold ", """{"type":"bold"},{"type":"italic"},{"type":"underline"},{"type":"strike"}"""),
+                Text("bold ", """{"type":"bold"},{"type":"italic"},{"type":"underline"},{"type":"strike"},{"type":"fontSize","attrs":{"size":24}}"""),
                 """{"type":"hardBreak"}""",
                 Text("after")),
             $$"""{"type":"bulletList","content":[{"type":"listItem","content":[{{Paragraph(Text("one"))}},{"type":"orderedList","attrs":{"start":3,"type":null},"content":[{"type":"listItem","content":[{{Paragraph(Text("nested"))}}]}]}]}]}""",
@@ -61,6 +61,9 @@ public sealed class NoteRulesTests
     [InlineData("""{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"a\u0000b"}]}]}""")]
     [InlineData("""{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"a","marks":[{"type":"code"}]}]}]}""")]
     [InlineData("""{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"a","marks":[{"type":"bold"},{"type":"bold"}]}]}]}""")]
+    [InlineData("""{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"a","marks":[{"type":"fontSize","attrs":{"size":17}}]}]}]}""")]
+    [InlineData("""{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"a","marks":[{"type":"fontSize","attrs":{"size":"24"}}]}]}]}""")]
+    [InlineData("""{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"a","marks":[{"type":"fontSize"}]}]}]}""")]
     [InlineData("""{"type":"doc","content":[{"type":"image","attrs":{"src":"https://example.test/x.png"}}]}""")]
     [InlineData("""{"type":"doc","content":[{"type":"image","attrs":{"attachmentId":"not-an-id"}}]}""")]
     [InlineData("""{"type":"doc","content":[{"type":"table","content":[{"type":"tableRow","content":[{"type":"tableCell","attrs":{"colspan":2},"content":[{"type":"paragraph"}]}]}]}]}""")]

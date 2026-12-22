@@ -113,7 +113,11 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
     y: number;
   } | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [message, setMessage] = useState('');
+  const [newMenu, setNewMenu] = useState<{ x: number; y: number } | null>(null);
+  // What a change did is already on the page, so it is only spoken. A problem is shown as well.
+  const [message, setMessage] = useState({ text: '', problem: false });
+  const announce = (text: string) => setMessage({ text, problem: false });
+  const report = (text: string) => setMessage({ text, problem: true });
   const [searchText, setSearchText] = useState('');
   const [focusRequest, setFocusRequest] = useState<{
     id: string;
@@ -123,6 +127,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
   const [drawer, setDrawer] = useState(false);
   const searchField = useRef<HTMLInputElement>(null);
   const drawerButton = useRef<HTMLButtonElement>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
   const recent = useRef<string[]>([]);
   const moving = useRef(false);
   const nonce = useRef(0);
@@ -346,7 +351,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
     const session = store.get(id);
     const gone = session?.getState().status === 'gone';
     if (session?.isDirty() && !gone && !(await session.flush())) {
-      setMessage(
+      report(
         `“${titleOf(id)}” is not saved, so its tab stays open. See the note for what is wrong.`,
       );
       show(id);
@@ -376,7 +381,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
   };
 
   async function newNote(folderId: string | null) {
-    setMessage('');
+    announce('');
     setSearchText('');
     try {
       const note = await createNote(newNoteTitle, folderId);
@@ -386,12 +391,12 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
       setFocusTitle(note.id);
       show(note.id);
     } catch (error) {
-      setMessage(`The note was not created. ${describe(error)}`);
+      report(`The note was not created. ${describe(error)}`);
     }
   }
 
   function startFolder(parentId: string | null) {
-    setMessage('');
+    announce('');
     setSearchText('');
     if (parentId) expand([parentId]);
     setNewFolder({ parentId });
@@ -407,7 +412,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
       setSelectedId(folder.id);
       requestFocus(folder.id);
     } catch (error) {
-      setMessage(`The folder was not created. ${describe(error)}`);
+      report(`The folder was not created. ${describe(error)}`);
     }
   }
 
@@ -451,7 +456,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
     if (!item || name === null || name.trim() === item.name) return;
     const trimmed = name.trim();
     if (!trimmed) {
-      setMessage('A name is required. The previous name is kept.');
+      report('A name is required. The previous name is kept.');
       return;
     }
     try {
@@ -468,9 +473,9 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
       } else {
         await changeNote(id, { title: trimmed });
       }
-      setMessage(`Renamed to “${trimmed}”.`);
+      announce(`Renamed to “${trimmed}”.`);
     } catch (error) {
-      setMessage(`Not renamed. ${describe(error)}`);
+      report(`Not renamed. ${describe(error)}`);
       await reload();
     }
   }
@@ -491,13 +496,13 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
             ? ` into “${model?.byId.get(target.parentId)?.name}”`
             : ' to the top level';
       const changed = result.effectiveChangedCount;
-      setMessage(
+      announce(
         `Moved “${item.name}”${into}.${changed ? ` ${changed === 1 ? '1 item now has' : `${changed} items now have`} a different project.` : ''}`,
       );
       setSelectedId(id);
       requestFocus(id);
     } catch (error) {
-      setMessage(
+      report(
         `Not moved. ${error instanceof ApiError ? (Object.values(error.fieldErrors)[0]?.[0] ?? error.message) : describe(error)}`,
       );
       await reload();
@@ -510,7 +515,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
     const item = model!.byId.get(id)!;
     if (item.kind === 'note') {
       await changeNote(id, { association });
-      setMessage('Project saved.');
+      announce('Project saved.');
       return;
     }
     await updateFolder(id, {
@@ -529,7 +534,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
             after.byId.get(entry)?.association.effective.projectId,
       ).length;
     }
-    setMessage(
+    announce(
       `Project saved.${changed ? ` ${changed === 1 ? '1 item inside now has' : `${changed} items inside now have`} a different project.` : ''}`,
     );
   }
@@ -550,7 +555,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
     setDialog(null);
     removeTabs([id], false);
     await reload();
-    setMessage(`Deleted “${name}”.`);
+    announce(`Deleted “${name}”.`);
   }
 
   const noteIdsIn = (folderId: string) =>
@@ -579,7 +584,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
     );
     setSelectedId(null);
     await reload();
-    setMessage(`Deleted “${name}” and everything in it.`);
+    announce(`Deleted “${name}” and everything in it.`);
   }
 
   function menuItems(tree: TreeModel, id: string): (MenuItem | 'separator')[] {
@@ -643,17 +648,6 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
           className={drawer ? 'notes-tree notes-tree--open' : 'notes-tree'}
           aria-label="Folders and notes panel"
         >
-          <div className="notes-tree-toolbar">
-            <Button onClick={() => void newNote(folderFor(selectedId))}>
-              New note
-            </Button>
-            <Button
-              variant="quiet"
-              onClick={() => startFolder(folderFor(selectedId))}
-            >
-              New folder
-            </Button>
-          </div>
           <div className="notes-search" role="search">
             <input
               ref={searchField}
@@ -691,6 +685,20 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
                 Clear
               </Button>
             )}
+            <Button
+              ref={newButton}
+              className="notes-new"
+              aria-label="New note or folder"
+              title="New note or folder"
+              aria-haspopup="menu"
+              aria-expanded={newMenu !== null}
+              onClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                setNewMenu({ x: box.left, y: box.bottom + 4 });
+              }}
+            >
+              <Icon name="plus" />
+            </Button>
           </div>
           <p className="notes-search-status" role="status">
             {!search.query
@@ -724,7 +732,7 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
             {!model && !treeError && <LoadingState label="Loading notes…" />}
             {empty && (
               <EmptyState title="No notes yet" icon="notes">
-                Create a note, or a folder to keep notes in.
+                Use the + button to create a note, or a folder to keep notes in.
               </EmptyState>
             )}
             {model && !empty && (
@@ -780,8 +788,11 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
               onClose={(id) => void closeTab(id)}
             />
           )}
-          <p className="notes-message" role="status">
-            {message}
+          <p
+            className={message.problem ? 'notes-message' : 'visually-hidden'}
+            role="status"
+          >
+            {message.text}
           </p>
           {workspace.tabs.map((id) => {
             const session = store.get(id);
@@ -790,7 +801,6 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
               <div key={id} className="note-pane" hidden={id !== noteId}>
                 <NotePane
                   session={session}
-                  location={model ? folderPathText(model, id) : ''}
                   association={model?.byId.get(id)?.association ?? null}
                   focusTitle={focusTitle === id && id === noteId}
                   onTitleFocused={() => setFocusTitle(null)}
@@ -816,6 +826,27 @@ function NotesWorkspace({ accountId }: { accountId: string }) {
         </section>
       </div>
 
+      {newMenu && (
+        <ContextMenu
+          label="New note or folder"
+          x={newMenu.x}
+          y={newMenu.y}
+          items={[
+            {
+              label: 'New note',
+              action: () => void newNote(folderFor(selectedId)),
+            },
+            {
+              label: 'New folder',
+              action: () => startFolder(folderFor(selectedId)),
+            },
+          ]}
+          onClose={(restoreFocus) => {
+            setNewMenu(null);
+            if (restoreFocus) newButton.current?.focus();
+          }}
+        />
+      )}
       {menu && model?.byId.has(menu.id) && (
         <ContextMenu
           label={`Actions for ${model.byId.get(menu.id)!.name}`}

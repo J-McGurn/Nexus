@@ -1,6 +1,7 @@
 import { useEditorState, type Editor } from '@tiptap/react';
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../../shared/ui/Icon';
+import { blockFontSize, stepFontSize } from './fontSize';
 import { maxTableColumns, maxTableRows } from './schema';
 
 interface NoteToolbarProps {
@@ -22,6 +23,11 @@ function tableAt(editor: Editor) {
   }
   return null;
 }
+
+const headingLevel = (editor: Editor) =>
+  editor.isActive('heading')
+    ? (editor.getAttributes('heading').level as number)
+    : null;
 
 /**
  * The formatting controls. Those that do not apply where the caret is are disabled rather than hidden, and toggles
@@ -52,6 +58,10 @@ export function NoteToolbar({
       center: current.isActive({ textAlign: 'center' }),
       right: current.isActive({ textAlign: 'right' }),
       table: tableAt(current),
+      size:
+        (current.getAttributes('fontSize').size as number | undefined) ??
+        blockFontSize(headingLevel(current)),
+      baseSize: blockFontSize(headingLevel(current)),
       undo: current.can().undo(),
       redo: current.can().redo(),
     }),
@@ -115,6 +125,13 @@ export function NoteToolbar({
   const icon = (name: IconName) => <Icon name={name} />;
 
   const table = state.table;
+  const smaller = stepFontSize(state.size, -1);
+  const larger = stepFontSize(state.size, 1);
+  // The size the block has anyway needs no mark.
+  const resize = (size: number) =>
+    size === state.baseSize
+      ? chain().unsetMark('fontSize').run()
+      : chain().setMark('fontSize', { size }).run();
   return (
     // The toolbar pattern: the container handles the arrow keys for the buttons in it.
     <div
@@ -131,6 +148,28 @@ export function NoteToolbar({
         {button('Redo', icon('redo'), () => chain().redo().run(), {
           off: !state.redo,
         })}
+      </div>
+      <div className="note-tool-group">
+        {button(
+          'Decrease font size',
+          icon('textSmaller'),
+          () => resize(smaller!),
+          {
+            off: smaller === null,
+          },
+        )}
+        <span className="note-font-size" title="Font size">
+          <span className="visually-hidden">Font size </span>
+          {state.size}
+        </span>
+        {button(
+          'Increase font size',
+          icon('textLarger'),
+          () => resize(larger!),
+          {
+            off: larger === null,
+          },
+        )}
       </div>
       <div className="note-tool-group">
         {button('Bold', <b>B</b>, () => chain().toggleBold().run(), {

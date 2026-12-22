@@ -169,7 +169,10 @@ describe('creating, renaming and deleting', () => {
     await tree();
     await user.click(row('Folder Work'));
 
-    await user.click(screen.getByRole('button', { name: 'New note' }));
+    await user.click(
+      screen.getByRole('button', { name: 'New note or folder' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'New note' }));
 
     const title = await titleField();
     await waitFor(() => expect(title).toHaveFocus());
@@ -191,12 +194,18 @@ describe('creating, renaming and deleting', () => {
     renderApp('/notes');
     await tree();
 
-    await user.click(screen.getByRole('button', { name: 'New folder' }));
+    await user.click(
+      screen.getByRole('button', { name: 'New note or folder' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'New folder' }));
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('textbox', { name: 'Folder name' })).toBeNull();
     expect(api.matching('POST', /note-folders/)).toHaveLength(0);
 
-    await user.click(screen.getByRole('button', { name: 'New folder' }));
+    await user.click(
+      screen.getByRole('button', { name: 'New note or folder' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'New folder' }));
     await user.keyboard('Archive{Enter}');
 
     await waitFor(() => expect(row('Folder Archive')).toHaveFocus());
@@ -356,9 +365,10 @@ describe('moving', () => {
     await user.click(screen.getByRole('radio', { name: 'Website' }));
     await user.click(screen.getByRole('button', { name: 'Move' }));
 
+    // Announced, not shown: the tree already shows where the note went.
     expect(
       await screen.findByText('Moved “Ideas” into “Website”.'),
-    ).toBeInTheDocument();
+    ).toHaveClass('visually-hidden');
     expect(ideas.folderId).toBe(web.id);
     expect(web.parentFolderId).toBe(work.id);
     expect(api.matching('POST', /move/)).toHaveLength(1);
@@ -857,10 +867,12 @@ describe('projects', () => {
         name: 'Note Retro, WEB: Project Website redesign (inherited)',
       }),
     ).toBeInTheDocument();
-    expect(pane()).toHaveTextContent('Website redesign (inherited from Work)');
+    expect(
+      within(pane()).getByRole('button', { name: 'Project: Website redesign' }),
+    ).toBeInTheDocument();
 
     await user.click(
-      within(pane()).getByRole('button', { name: 'Properties' }),
+      within(pane()).getByRole('button', { name: /^Project: / }),
     );
     expect(
       screen.getByRole('radio', {
@@ -872,7 +884,9 @@ describe('projects', () => {
 
     await waitFor(() => expect(retro.mode).toBe('none'));
     await waitFor(() =>
-      expect(pane()).toHaveTextContent('Project: None (set here)'),
+      expect(
+        within(pane()).getByRole('button', { name: 'Project: None' }),
+      ).toBeInTheDocument(),
     );
   });
 });

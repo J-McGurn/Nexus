@@ -275,7 +275,7 @@ The decisions are recorded in [ADR-0005](../adr/0005-notes-content-tree-and-proj
 
 ### Content
 
-- The stored document may hold paragraphs, headings of levels 1 to 3, bulleted, numbered and task lists, tables of at most 10 columns and 50 rows without merged cells, images, attachment blocks and line breaks, with bold, italic, underline, strikethrough and links (`http`, `https` and `mailto` only). Paragraphs and headings are aligned left, centre or right. An image has a width of 10 to 100 percent.
+- The stored document may hold paragraphs, headings of levels 1 to 3, bulleted, numbered and task lists, tables of at most 10 columns and 50 rows without merged cells, images, attachment blocks and line breaks, with bold, italic, underline, strikethrough, a text size from a fixed list (12 to 48 pixels) and links (`http`, `https` and `mailto` only). Paragraphs and headings are aligned left, centre or right. An image has a width of 10 to 100 percent.
 - A document is at most 1 MB of JSON, 30 levels deep and 20,000 nodes. An image or attachment block names an attachment of the same note. Anything else is refused.
 - Titles are 1 to 200 characters and folder names 1 to 120, after trimming.
 

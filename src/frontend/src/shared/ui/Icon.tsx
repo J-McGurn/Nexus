@@ -23,6 +23,9 @@ const paths = {
     'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',
   chevronRight: 'M9 6l6 6-6 6',
   more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+  plus: 'M12 5v14M5 12h14',
+  textSmaller: 'M3 18 8.5 6 14 18M5 14h7M16 9h6',
+  textLarger: 'M3 18 8.5 6 14 18M5 14h7M16 9h6M19 6v6',
   image:
     'M3 5h18v14H3zM8.5 9a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM21 16l-5-5-8 8',
   attachment:
