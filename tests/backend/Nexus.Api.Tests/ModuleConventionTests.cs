@@ -95,12 +95,18 @@ public sealed class ModuleConventionTests
         Assert.Equal(
             [
                 "DELETE /api/v1/calendar/events/{id:guid}", "GET /api/v1/calendar/events/{id:guid}",
-                "GET /api/v1/calendar/items", "GET /api/v1/calendars", "POST /api/v1/calendar/events",
-                "POST /api/v1/calendar/events/{id:guid}/reschedule", "PUT /api/v1/calendar/events/{id:guid}",
+                "GET /api/v1/calendar/google", "GET /api/v1/calendar/google/callback", "GET /api/v1/calendar/items",
+                "GET /api/v1/calendars", "POST /api/v1/calendar/events",
+                "POST /api/v1/calendar/events/{id:guid}/reschedule", "POST /api/v1/calendar/google/authorisations",
+                "POST /api/v1/calendar/google/authorisations/complete", "PUT /api/v1/calendar/events/{id:guid}",
                 "PUT /api/v1/calendars/{id:guid}",
             ],
             routes);
         Assert.All(endpoints, e => Assert.NotEmpty(e.Metadata.GetOrderedMetadata<IAuthorizeData>()));
+        // Only Google's redirect target is open to an anonymous request, and it reads and writes nothing.
+        Assert.Equal(
+            ["/api/v1/calendar/google/callback"],
+            endpoints.Where(e => e.Metadata.GetMetadata<IAllowAnonymous>() is not null).Select(e => e.RoutePattern.RawText).Distinct());
     }
 
     [Fact]

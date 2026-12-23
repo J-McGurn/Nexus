@@ -17,6 +17,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddNexusAuthentication(builder.Environment);
 builder.Services.AddNexusRateLimiting(builder.Configuration);
+builder.Services.AddNexusGoogleCalendar(builder.Configuration);
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddOptions<NoteAttachmentOptions>()
@@ -61,6 +62,7 @@ api.MapProjectEndpoints();
 api.MapTaskEndpoints();
 api.MapNoteEndpoints();
 api.MapCalendarEndpoints();
+api.MapGoogleEndpoints();
 
 app.Run();
 

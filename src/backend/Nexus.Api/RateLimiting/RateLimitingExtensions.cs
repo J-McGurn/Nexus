@@ -11,6 +11,7 @@ public static class RateLimitingExtensions
 {
     public const string SignInPolicy = "sign-in";
     public const string RegistrationPolicy = "registration";
+    public const string CalendarAuthorisationPolicy = "calendar-authorisation";
 
     /// <summary>
     /// Registers the built-in rate limiter for sign-in and registration, partitioned by client IP address, and the
@@ -34,6 +35,9 @@ public static class RateLimitingExtensions
             limiter.OnRejected = WriteRejectionAsync;
             limiter.AddPolicy(SignInPolicy, context => Partition(context, SignInPolicy, o => o.SignIn));
             limiter.AddPolicy(RegistrationPolicy, context => Partition(context, RegistrationPolicy, o => o.Registration));
+            // Starting a connection to another provider is limited as sign-in is.
+            limiter.AddPolicy(
+                CalendarAuthorisationPolicy, context => Partition(context, CalendarAuthorisationPolicy, o => o.SignIn));
         });
 
         var knownProxies = configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [];
