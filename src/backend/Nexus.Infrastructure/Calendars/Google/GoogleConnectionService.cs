@@ -156,6 +156,64 @@ public sealed class GoogleConnectionService(
         return new ServiceResult<GoogleConnectionStatus>.Ok(await GetStatusAsync(cancellationToken));
     }
 
+    public async Task<ServiceResult<GoogleConnectionStatus>> RequestSyncAsync(CancellationToken cancellationToken)
+    {
+        var account = await AccountAsync(cancellationToken);
+        if (account is null)
+        {
+            return new ServiceResult<GoogleConnectionStatus>.NotFound();
+        }
+
+        if (account.Status != CalendarAccountStatus.Connected)
+        {
+            return new ServiceResult<GoogleConnectionStatus>.Conflict(
+                IGoogleConnectionService.ReauthorisationCode, "Google needs to be connected again before it can be read.");
+        }
+
+        var ownerId = currentUser.GetRequiredUserId();
+        var now = time.GetStorableUtcNow();
+        await db.CalendarAccounts
+            .Where(a => a.OwnerId == ownerId && a.Id == account.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(a => a.NextSyncUtc, now), cancellationToken);
+        return new ServiceResult<GoogleConnectionStatus>.Ok(await GetStatusAsync(cancellationToken));
+    }
+
+    public async Task<ServiceResult<GoogleConnectionStatus>> DisconnectAsync(bool? confirm, CancellationToken cancellationToken)
+    {
+        if (confirm != true)
+        {
+            return new ServiceResult<GoogleConnectionStatus>.Invalid(
+                new Dictionary<string, string[]> { ["confirm"] = ["Confirm that Google is to be disconnected."] });
+        }
+
+        var ownerId = currentUser.GetRequiredUserId();
+        var account = await db.CalendarAccounts
+            .SingleOrDefaultAsync(a => a.OwnerId == ownerId && a.Provider == CalendarProvider.Google, cancellationToken);
+        if (account is null)
+        {
+            return new ServiceResult<GoogleConnectionStatus>.NotFound();
+        }
+
+        // Best effort: the local token is removed whatever Google answers, or if it can no longer be read.
+        if (protector.IsConfigured)
+        {
+            try
+            {
+                await RevokeQuietlyAsync(
+                    protector.Unprotect(account.RefreshToken, ownerId, SecretPurpose.RefreshToken), cancellationToken);
+            }
+            catch (SecretUnreadableException)
+            {
+            }
+        }
+
+        // The account takes its calendars, their events and their sync state with it.
+        db.CalendarAccounts.Remove(account);
+        await db.SaveChangesAsync(cancellationToken);
+        await db.CalendarAuthorisations.Where(a => a.OwnerId == ownerId).ExecuteDeleteAsync(cancellationToken);
+        return new ServiceResult<GoogleConnectionStatus>.Ok(await GetStatusAsync(cancellationToken));
+    }
+
     /// <summary>
     /// A connection made again keeps the choices of the calendars. Every calendar is then read in full. When it is a
     /// different Google account, nothing of the old one is kept.

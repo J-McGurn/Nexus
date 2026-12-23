@@ -23,6 +23,10 @@ public static class GoogleRegistration
         // Request logging would write calendar identifiers, which are usually email addresses, so it is removed.
         services.AddHttpClient<IGoogleCalendarClient, GoogleCalendarClient>(client => client.Timeout = TimeSpan.FromSeconds(30))
             .RemoveAllLoggers();
+
+        services.AddSingleton<CalendarSyncSignal>();
+        services.AddSingleton<CalendarSyncRunner>();
+        services.AddHostedService<CalendarSyncWorker>();
         return services;
     }
 }

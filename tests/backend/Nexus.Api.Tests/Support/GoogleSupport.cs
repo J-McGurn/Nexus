@@ -49,8 +49,6 @@ internal static class GoogleRequests
         factory.Settings["Google:Calendar:RedirectUri"] = "https://localhost/api/v1/calendar/google/callback";
         factory.Settings["Calendar:TokenKeys:Current"] = "test";
         factory.Settings["Calendar:TokenKeys:Keys:test"] = TokenKey;
-        // Tests run the sync themselves, so that it happens when they say and for their own account only.
-        factory.Settings["Calendar:Sync:Enabled"] = "false";
         return factory;
     }
 

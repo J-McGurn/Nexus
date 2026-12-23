@@ -19,6 +19,8 @@ public sealed record GoogleStatusResponse(
 
 public sealed record GoogleAuthorisationResponse(string AuthorisationUrl);
 
+public sealed record DisconnectGoogleRequest(bool? Confirm);
+
 public sealed record SelectGoogleCalendarRequest(bool? IsSelected, string? Version);
 
 public sealed record GoogleCalendarResponse(
@@ -77,6 +79,22 @@ public static class GoogleEndpoints
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        google.MapPost("sync", SyncNowAsync)
+            .AddEndpointFilter<CalendarSyncRateLimitFilter>()
+            .WithName("SyncGoogleNow")
+            .WithSummary("Asks for the connected account to be read now. Answers before the read has happened.")
+            .Produces<GoogleStatusResponse>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests);
+
+        google.MapPost("disconnect", DisconnectAsync)
+            .WithName("DisconnectGoogle")
+            .WithSummary("Withdraws the grant and removes what was mirrored. Nothing at Google changes.")
+            .Produces<GoogleStatusResponse>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         google.MapGet("calendars", ListCalendarsAsync)
             .WithName("ListGoogleCalendars")
             .WithSummary("The calendars of the connected account, with which are chosen.")
@@ -93,6 +111,34 @@ public static class GoogleEndpoints
         return api;
     }
 
+    private static async Task<IResult> SyncNowAsync(
+        IGoogleConnectionService service, CalendarSyncSignal signal, CancellationToken cancellationToken)
+    {
+        var result = await service.RequestSyncAsync(cancellationToken);
+        if (result is ServiceResult<GoogleConnectionStatus>.Ok ok)
+        {
+            signal.Wake();
+            return TypedResults.Accepted((string?)null, GoogleStatusResponse.From(ok.Value));
+        }
+
+        return result.ToHttp(GoogleStatusResponse.From);
+    }
+
+    private static async Task<IResult> DisconnectAsync(
+        DisconnectGoogleRequest request,
+        IGoogleConnectionService service,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        var result = await service.DisconnectAsync(request.Confirm, cancellationToken);
+        if (result is ServiceResult<GoogleConnectionStatus>.Ok)
+        {
+            loggerFactory.CreateLogger(Category).LogInformation("A Google account was disconnected.");
+        }
+
+        return result.ToHttp(GoogleStatusResponse.From);
+    }
+
     private static async Task<IResult> ListCalendarsAsync(IGoogleCalendarSelection selection, CancellationToken cancellationToken) =>
         TypedResults.Ok(new GoogleCalendarListResponse(
             [.. (await selection.ListAsync(cancellationToken)).Select(GoogleCalendarResponse.From)]));
@@ -101,9 +147,17 @@ public static class GoogleEndpoints
         Guid calendarId,
         SelectGoogleCalendarRequest request,
         IGoogleCalendarSelection selection,
-        CancellationToken cancellationToken) =>
-        (await selection.SelectAsync(calendarId, request.IsSelected, request.Version, cancellationToken))
-            .ToHttp(GoogleCalendarResponse.From);
+        CalendarSyncSignal signal,
+        CancellationToken cancellationToken)
+    {
+        var result = await selection.SelectAsync(calendarId, request.IsSelected, request.Version, cancellationToken);
+        if (result is ServiceResult<GoogleCalendarModel>.Ok { Value.IsSelected: true })
+        {
+            signal.Wake();
+        }
+
+        return result.ToHttp(GoogleCalendarResponse.From);
+    }
 
     private static async Task<IResult> StatusAsync(IGoogleConnectionService service, CancellationToken cancellationToken) =>
         TypedResults.Ok(GoogleStatusResponse.From(await service.GetStatusAsync(cancellationToken)));
@@ -143,6 +197,7 @@ public static class GoogleEndpoints
         IGoogleConnectionService service,
         IHostEnvironment environment,
         ILoggerFactory loggerFactory,
+        CalendarSyncSignal signal,
         CancellationToken cancellationToken)
     {
         var browserState = context.Request.Cookies[CookieName];
@@ -160,6 +215,7 @@ public static class GoogleEndpoints
         if (result is ServiceResult<GoogleConnectionStatus>.Ok)
         {
             loggerFactory.CreateLogger(Category).LogInformation("A Google account was connected.");
+            signal.Wake();
         }
 
         return result.ToHttp(GoogleStatusResponse.From);

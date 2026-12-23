@@ -24,10 +24,12 @@ public static class RateLimitingExtensions
         services.AddOptions<RateLimitingOptions>()
             .Bind(configuration.GetSection(RateLimitingOptions.SectionName))
             .Validate(
-                options => IsValid(options.SignIn) && IsValid(options.Registration) && IsValid(options.Upload),
+                options => IsValid(options.SignIn) && IsValid(options.Registration) && IsValid(options.Upload)
+                    && IsValid(options.CalendarSync),
                 "Each rate limit needs a permit limit of at least 1 and a window between 1 second and 1 day.")
             .ValidateOnStart();
         services.AddSingleton<UploadRateLimiter>();
+        services.AddSingleton<CalendarSyncRateLimiter>();
 
         services.AddRateLimiter(limiter =>
         {

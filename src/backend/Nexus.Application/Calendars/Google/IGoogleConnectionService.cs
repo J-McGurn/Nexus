@@ -25,6 +25,7 @@ public interface IGoogleConnectionService
 {
     public const string NotConfiguredCode = "google_not_configured";
     public const string AccountLimitCode = "google_account_limit";
+    public const string ReauthorisationCode = "google_reauthorisation_required";
 
     public const string FailedMessage = "Google could not be connected. Start again from Calendar settings.";
     public const string ScopeMissingMessage =
@@ -40,4 +41,13 @@ public interface IGoogleConnectionService
     /// </summary>
     Task<ServiceResult<GoogleConnectionStatus>> CompleteAsync(
         string? code, string? state, string? browserState, CancellationToken cancellationToken);
+
+    /// <summary>Makes the connected account due for a sync at once.</summary>
+    Task<ServiceResult<GoogleConnectionStatus>> RequestSyncAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Withdraws the grant at Google, and removes the account and everything mirrored from it. Nothing at Google is
+    /// changed, and nothing made in NEXUS is touched.
+    /// </summary>
+    Task<ServiceResult<GoogleConnectionStatus>> DisconnectAsync(bool? confirm, CancellationToken cancellationToken);
 }

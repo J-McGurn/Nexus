@@ -74,8 +74,9 @@ public class OwnershipArchitectureTests
     [Fact]
     public void IgnoreQueryFilters_is_not_used_in_the_application()
     {
-        // The allow-list is empty. Adding to it is a decision that needs a reason in the pull request.
-        string[] allowList = [];
+        // Adding to this list is a decision that needs a reason in the pull request. The one entry finds which calendar
+        // accounts the background sync should run next, and returns their identifiers only.
+        string[] allowList = [Path.Combine("Nexus.Infrastructure", "Calendars", "Google", "DueCalendarAccounts.cs")];
 
         var offenders = ApplicationSources()
             .Where(file => File.ReadAllText(file).Contains("IgnoreQueryFilters", StringComparison.Ordinal))
@@ -84,6 +85,18 @@ public class OwnershipArchitectureTests
             .ToList();
 
         Assert.Empty(offenders);
+    }
+
+    /// <summary>Saying whom background work acts for is as sensitive as reading claims: one place does it.</summary>
+    [Fact]
+    public void Only_the_calendar_sync_runner_says_whom_a_scope_acts_for()
+    {
+        var callers = ApplicationSources()
+            .Where(file => File.ReadAllText(file).Contains(".ActAs(", StringComparison.Ordinal))
+            .Select(Path.GetFileName)
+            .ToList();
+
+        Assert.Equal(["CalendarSync.cs"], callers);
     }
 
     [Fact]
