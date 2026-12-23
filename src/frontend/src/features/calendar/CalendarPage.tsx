@@ -22,14 +22,15 @@ import { StaleNotice } from '../../shared/ui/StaleNotice';
 import { useAuth } from '../auth/authContext';
 import {
   deleteEvent,
-  getEvent,
   getPreferences,
   listCalendars,
   listItems,
+  previewReschedule,
   saveTimeZone,
   type CalendarEvent,
   type CalendarItem,
   type NexusCalendar,
+  type ResetOccurrence,
   type Scope,
 } from './api';
 import { CalendarSidebar } from './CalendarSidebar';
@@ -54,7 +55,8 @@ import { EventDetailsDialog } from './EventDetailsDialog';
 import { newValues, type EditorTarget } from './editorValues';
 import { EventEditorDialog } from './EventEditorDialog';
 import { spanOf } from './month';
-import { resetWarning, scopeNames } from './scope';
+import { ResetDialog } from './ResetDialog';
+import { scopeNames } from './scope';
 import { ScopeDialog } from './ScopeDialog';
 import { loadMemory, remember } from './storage';
 import {
@@ -219,7 +221,8 @@ function Workspace({
   const [scopingMove, setScopingMove] = useState<SeriesMove | null>(null);
   const [resettingMove, setResettingMove] = useState<{
     change: EventChange;
-    warning: string;
+    original: CalendarItem;
+    occurrences: ResetOccurrence[];
   } | null>(null);
   const [deletion, setDeletion] = useState({
     pending: false,
@@ -356,32 +359,24 @@ function Workspace({
       target: { scope, occurrenceStart },
     };
     if (scope !== 'occurrence') {
-      // The start moving changes which occurrences match; a change of length alone does not.
-      const moved = change.item.startUtc
-        ? change.item.startUtc !== original.startUtc
-        : change.item.startDate !== original.startDate;
-      if (moved) {
-        let exceptions: number;
-        try {
-          exceptions = (await getEvent(change.item.id, occurrenceStart))
-            .exceptionCount;
-        } catch (error) {
-          refuse(changeProblem(original, error));
-          items.refresh();
-          return;
-        }
-        const time =
-          change.schedule.startLocal !== undefined &&
-          change.schedule.startLocal.slice(11) !==
-            localTimeIn(original, change.schedule.timeZoneId!);
-        const warning = resetWarning(scope, exceptions, {
-          time,
-          dates: true,
-        });
-        if (warning) {
-          setResettingMove({ change: scoped, warning });
-          return;
-        }
+      // The server says what the move would reset, so that it can be said before anything moves.
+      let occurrences: ResetOccurrence[];
+      try {
+        occurrences = await previewReschedule(
+          change.item.id,
+          change.schedule,
+          original.version,
+          scoped.target!,
+        );
+      } catch (error) {
+        focusEntry(original);
+        refuse(changeProblem(original, error));
+        items.refresh();
+        return;
+      }
+      if (occurrences.length > 0) {
+        setResettingMove({ change: scoped, original, occurrences });
+        return;
       }
     }
     focusEntry(scoped.item);
@@ -736,21 +731,19 @@ function Workspace({
           setScopingMove(null);
         }}
       />
-      <ConfirmDialog
-        open={resettingMove !== null}
-        title="Reset changed occurrences?"
+      <ResetDialog
+        occurrences={resettingMove?.occurrences ?? null}
         confirmLabel="Move and reset"
-        pendingLabel="Moving…"
-        pending={false}
         onConfirm={() => {
           focusEntry(resettingMove!.change.item);
           changes.apply(resettingMove!.change);
           setResettingMove(null);
         }}
-        onCancel={() => setResettingMove(null)}
-      >
-        <p>{resettingMove?.warning}</p>
-      </ConfirmDialog>
+        onCancel={() => {
+          focusEntry(resettingMove!.original);
+          setResettingMove(null);
+        }}
+      />
       <ConfirmDialog
         open={deleting !== null}
         title="Delete event?"
@@ -781,11 +774,6 @@ interface SeriesMove {
 }
 
 const pickPlace = ({ id, occurrenceStart }: Saved) => ({ id, occurrenceStart });
-
-/** The time of day a timed entry starts, as `HH:MM` in a zone. */
-function localTimeIn(item: CalendarItem, zone: string): string {
-  return timeText(localParts(item.startUtc!, zone).minutes);
-}
 
 /** Where an entry now is, for announcements: "Tuesday 29 December 2026, 11:00". */
 function whenText(item: CalendarItem, zone: string): string {

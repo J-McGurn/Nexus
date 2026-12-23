@@ -128,8 +128,16 @@ export interface CalendarEvent {
   isRecurring: boolean;
   occurrenceStart: string | null;
   recurrence: Recurrence | null;
-  /** How many occurrences of the series were changed or deleted on their own. */
-  exceptionCount: number;
+}
+
+/**
+ * An occurrence that was changed or deleted on its own, and that a change to its series would reset: its own changes
+ * would be lost, or, when it was deleted, it would be back.
+ */
+export interface ResetOccurrence {
+  occurrenceStart: string;
+  title: string;
+  deleted: boolean;
 }
 
 /** When an event happens, as it is sent: dates with an exclusive end, or wall-clock times in a zone. */
@@ -246,9 +254,18 @@ export function parseEvent(body: unknown): CalendarEvent {
     occurrenceStart: asNullableString(value.occurrenceStart),
     recurrence:
       value.recurrence === null ? null : parseRecurrence(value.recurrence),
-    exceptionCount:
-      typeof value.exceptionCount === 'number' ? value.exceptionCount : 0,
   };
+}
+
+function parsePreview(body: unknown): ResetOccurrence[] {
+  return asList(asRecord(body).reset).map((entry) => {
+    const value = asRecord(entry);
+    return {
+      occurrenceStart: asString(value.occurrenceStart),
+      title: asString(value.title),
+      deleted: asBoolean(value.deleted),
+    };
+  });
 }
 
 function parsePreferences(body: unknown): CalendarPreferences {
@@ -347,6 +364,38 @@ export function rescheduleEvent(
     'POST',
     withQuery(`${eventPath(id)}/reschedule`, targetQuery(target)),
     { body: { ...schedule, version }, parse: parseEvent },
+  );
+}
+
+const previewQuery = (target: EditTarget) => ({
+  ...targetQuery(target),
+  preview: 'true',
+});
+
+/** What saving a change to a series would reset. Nothing is saved. */
+export function previewUpdate(
+  id: string,
+  input: EventInput,
+  version: string,
+  target: EditTarget,
+) {
+  return requestJson('PUT', withQuery(eventPath(id), previewQuery(target)), {
+    body: { ...input, version },
+    parse: parsePreview,
+  });
+}
+
+/** What a move or resize of a series would reset. Nothing is saved. */
+export function previewReschedule(
+  id: string,
+  schedule: ScheduleInput,
+  version: string,
+  target: EditTarget,
+) {
+  return requestJson(
+    'POST',
+    withQuery(`${eventPath(id)}/reschedule`, previewQuery(target)),
+    { body: { ...schedule, version }, parse: parsePreview },
   );
 }
 

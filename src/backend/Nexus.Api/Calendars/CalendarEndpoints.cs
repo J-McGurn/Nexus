@@ -145,6 +145,7 @@ public static class CalendarEndpoints
         Guid id,
         string? scope,
         string? occurrenceStart,
+        bool? preview,
         UpdateEventRequest request,
         ICalendarService service,
         ILoggerFactory loggerFactory,
@@ -154,7 +155,7 @@ public static class CalendarEndpoints
         var schedule = Schedule(
             errors, request.StartDate, request.EndDate, request.StartLocal, request.EndLocal, request.TimeZoneId);
         var recurrence = Recurrence(errors, request.Recurrence);
-        var target = Target(errors, scope, occurrenceStart);
+        var target = Target(errors, scope, occurrenceStart) with { Preview = preview ?? false };
         if (errors.HasErrors)
         {
             return TypedResults.ValidationProblem(errors.ToDictionary());
@@ -166,14 +167,14 @@ public static class CalendarEndpoints
                 request.Title, request.Description, request.Location, request.AllDay, schedule, request.Version,
                 recurrence, target),
             cancellationToken);
-        Log(loggerFactory, result, "updated");
-        return Answer(result);
+        return Answer(result, target, loggerFactory, "updated");
     }
 
     private static async Task<IResult> RescheduleEventAsync(
         Guid id,
         string? scope,
         string? occurrenceStart,
+        bool? preview,
         RescheduleEventRequest request,
         ICalendarService service,
         ILoggerFactory loggerFactory,
@@ -182,7 +183,7 @@ public static class CalendarEndpoints
         var errors = new ValidationErrors();
         var schedule = Schedule(
             errors, request.StartDate, request.EndDate, request.StartLocal, request.EndLocal, request.TimeZoneId);
-        var target = Target(errors, scope, occurrenceStart);
+        var target = Target(errors, scope, occurrenceStart) with { Preview = preview ?? false };
         if (errors.HasErrors)
         {
             return TypedResults.ValidationProblem(errors.ToDictionary());
@@ -190,8 +191,7 @@ public static class CalendarEndpoints
 
         var result = await service.RescheduleEventAsync(
             id, new RescheduleEventCommand(schedule, request.Version, target), cancellationToken);
-        Log(loggerFactory, result, "rescheduled");
-        return Answer(result);
+        return Answer(result, target, loggerFactory, "rescheduled");
     }
 
     private static async Task<IResult> DeleteEventAsync(
@@ -236,8 +236,15 @@ public static class CalendarEndpoints
         return result.ToNoContent();
     }
 
-    private static IResult Answer(ServiceResult<EventModel> result)
+    // A preview saved nothing, so it is not logged as a change.
+    private static IResult Answer(
+        ServiceResult<EventModel> result, EditTarget target, ILoggerFactory loggerFactory, string outcome)
     {
+        if (!target.Preview)
+        {
+            Log(loggerFactory, result, outcome);
+        }
+
         if (result is ServiceResult<EventModel>.Invalid invalid)
         {
             if (invalid.Errors.ContainsKey("timeZoneId"))
@@ -254,7 +261,7 @@ public static class CalendarEndpoints
             }
         }
 
-        return result.ToHttp(EventResponse.From);
+        return target.Preview ? result.ToHttp(ChangePreviewResponse.From) : result.ToHttp(EventResponse.From);
     }
 
     private static EditTarget Target(ValidationErrors errors, string? scope, string? occurrenceStart)

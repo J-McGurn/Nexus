@@ -28,8 +28,11 @@ internal sealed record EventDto(
     bool IsRecurring,
     bool IsException,
     string? OccurrenceStart,
-    RecurrenceDto? Recurrence,
-    int ExceptionCount);
+    RecurrenceDto? Recurrence);
+
+internal sealed record ResetDto(string OccurrenceStart, string Title, bool Deleted);
+
+internal sealed record PreviewDto(List<ResetDto> Reset);
 
 internal sealed record RecurrenceDto(string Frequency, int Interval, List<string> Weekdays, string? MonthlyMode, DateOnly? Until);
 

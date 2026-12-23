@@ -32,7 +32,17 @@ public enum EditScope
 /// What a change to a series is about. <paramref name="OccurrenceStart"/> is the occurrence's key: the date and time
 /// that the rule gave it, in the series' zone. A change to an event that does not repeat names neither.
 /// </summary>
-public sealed record EditTarget(EditScope? Scope = null, DateTime? OccurrenceStart = null);
+public sealed record EditTarget(EditScope? Scope = null, DateTime? OccurrenceStart = null)
+{
+    /// <summary>Works out what the change would do, and saves nothing.</summary>
+    public bool Preview { get; init; }
+}
+
+/// <summary>
+/// An occurrence that was changed or deleted on its own, and that a change to its series would reset: its own changes
+/// would be lost, or, when it was deleted, it would be back.
+/// </summary>
+public sealed record ResetOccurrence(DateTime OccurrenceStart, string Title, bool Deleted);
 
 public enum RecurrenceEnd
 {
@@ -99,8 +109,8 @@ public sealed record EventModel(
     /// <summary>Whether the occurrence was changed on its own.</summary>
     public bool IsException { get; init; }
 
-    /// <summary>How many occurrences of the series were changed or deleted on their own.</summary>
-    public int ExceptionCount { get; init; }
+    /// <summary>The occurrences that a change to a series reset, in order.</summary>
+    public IReadOnlyList<ResetOccurrence> Reset { get; init; } = [];
 }
 
 public enum CalendarItemKind

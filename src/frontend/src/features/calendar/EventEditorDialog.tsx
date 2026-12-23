@@ -17,10 +17,12 @@ import { TextField } from '../../shared/ui/TextField';
 import {
   createEvent,
   getEvent,
+  previewUpdate,
   updateEvent,
   type CalendarEvent,
   type EventInput,
   type NexusCalendar,
+  type ResetOccurrence,
   type Scope,
 } from './api';
 import {
@@ -42,8 +44,8 @@ import {
   type EventValues,
 } from './editorValues';
 import { RecurrenceFieldset } from './RecurrenceFieldset';
+import { ResetDialog } from './ResetDialog';
 import { inputOf, movedStart, recurrenceProblems } from './recurrenceValues';
-import { resetWarning } from './scope';
 import { ScopeDialog } from './ScopeDialog';
 
 interface EditorProps {
@@ -109,7 +111,7 @@ function Editor({
   const [resetting, setResetting] = useState<{
     input: EventInput;
     scope: Scope;
-    warning: string;
+    occurrences: ResetOccurrence[];
   } | null>(null);
   const [ruleTouched, setRuleTouched] = useState(false);
   // The occurrence being edited, which a reload of the latest version may describe anew.
@@ -295,18 +297,45 @@ function Editor({
     await save(input);
   }
 
-  function chooseScope(input: EventInput, scope: Scope) {
+  async function chooseScope(input: EventInput, scope: Scope) {
     setScoping(null);
-    const warning = resetWarning(scope, series!.exceptionCount, {
-      time:
-        values.allDay !== initial.allDay ||
-        (!values.allDay &&
-          (values.startTime !== initial.startTime ||
-            values.timeZoneId !== initial.timeZoneId)),
-      dates: ruleTouched || values.startDate !== initial.startDate,
-    });
-    if (warning) setResetting({ input, scope, warning });
-    else void save(input, scope);
+    if (scope === 'occurrence' || target.mode !== 'edit') {
+      await save(input, scope);
+      return;
+    }
+    // The server says what the change would reset, so that it can be said before anything is saved.
+    setPending(true);
+    let occurrences: ResetOccurrence[];
+    try {
+      occurrences = await previewUpdate(target.event.id, input, version, {
+        scope,
+        occurrenceStart: series!.occurrenceStart!,
+      });
+    } catch (error) {
+      showFailure(error);
+      return;
+    }
+    if (occurrences.length === 0) await save(input, scope);
+    else {
+      setPending(false);
+      setResetting({ input, scope, occurrences });
+    }
+  }
+
+  function showFailure(error: unknown) {
+    setPending(false);
+    const next = toFormFailure(error, [
+      ...fieldOrder,
+      ...Object.keys(serverFields),
+    ]);
+    next.fields = Object.fromEntries(
+      Object.entries(next.fields).map(([name, message]) => [
+        serverFields[name] ?? name,
+        message,
+      ]),
+    );
+    if (next.conflict) onConflict();
+    fail(next);
   }
 
   async function save(input: EventInput, scope?: Scope) {
@@ -329,19 +358,7 @@ function Editor({
             );
       onSaved(saved, target.mode === 'create');
     } catch (error) {
-      setPending(false);
-      const next = toFormFailure(error, [
-        ...fieldOrder,
-        ...Object.keys(serverFields),
-      ]);
-      next.fields = Object.fromEntries(
-        Object.entries(next.fields).map(([name, message]) => [
-          serverFields[name] ?? name,
-          message,
-        ]),
-      );
-      if (next.conflict) onConflict();
-      fail(next);
+      showFailure(error);
     }
   }
 
@@ -545,20 +562,15 @@ function Editor({
         action="change"
         title={initial.title}
         allowOccurrence={!ruleTouched}
-        onChoose={(scope) => chooseScope(scoping!, scope)}
+        onChoose={(scope) => void chooseScope(scoping!, scope)}
         onCancel={() => setScoping(null)}
       />
-      <ConfirmDialog
-        open={resetting !== null}
-        title="Reset changed occurrences?"
+      <ResetDialog
+        occurrences={resetting?.occurrences ?? null}
         confirmLabel="Save and reset"
-        pendingLabel="Saving…"
-        pending={false}
         onConfirm={() => void save(resetting!.input, resetting!.scope)}
         onCancel={() => setResetting(null)}
-      >
-        <p>{resetting?.warning}</p>
-      </ConfirmDialog>
+      />
       <ConfirmDialog
         open={discarding}
         title="Discard changes?"

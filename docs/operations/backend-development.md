@@ -128,7 +128,7 @@ The API listens on `http://localhost:5012` (see `Properties/launchSettings.json`
 | `GET /api/v1/calendar/items?from=&to=` | Instants as `YYYY-MM-DDTHH:mm:ssZ`, at most 93 days apart. `{ "items", "truncated" }` |
 | `POST /api/v1/calendar/events` | `{ "calendarId", "title", "description", "location", "allDay" }`, with `"startDate"` and `"endDate"` (the day after the last) when all-day, and `"startLocal"`, `"endLocal"` (`YYYY-MM-DDTHH:mm`) and `"timeZoneId"` when timed. A repeating event adds `"recurrence": { "frequency", "interval", "weekdays", "monthlyMode", "ends", "until", "count" }`. `201` |
 | `GET /api/v1/calendar/events/{id}` | `?occurrenceStart=YYYY-MM-DDTHH:mm` reads one occurrence of a series. `200`, or `404` |
-| `PUT /api/v1/calendar/events/{id}` | The fields of `POST` without `calendarId`, and `"version"`. For a series, `?scope=occurrence\|following\|series&occurrenceStart=`. `200`, `400`, `404` or `409` |
+| `PUT /api/v1/calendar/events/{id}` | The fields of `POST` without `calendarId`, and `"version"`. For a series, `?scope=occurrence\|following\|series&occurrenceStart=`; with `&preview=true` nothing is saved and the answer lists what would be reset. `200`, `400`, `404` or `409` |
 | `POST /api/v1/calendar/events/{id}/reschedule` | The dates or times of `POST`, and `"version"`, with the same query for a series. `200`, `400`, `404` or `409` |
 | `DELETE /api/v1/calendar/events/{id}?version=` | For a series, also `scope` and `occurrenceStart`. `204`, `400`, `404` or `409` |
 | `POST /api/v1/tasks/{id}/due-date` | `{ "dueDate", "version" }`. `200`, `400`, `404` or `409` |

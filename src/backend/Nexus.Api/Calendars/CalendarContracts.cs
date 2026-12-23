@@ -114,8 +114,7 @@ public sealed record EventResponse(
     bool IsRecurring,
     bool IsException,
     string? OccurrenceStart,
-    RecurrenceResponse? Recurrence,
-    int ExceptionCount)
+    RecurrenceResponse? Recurrence)
 {
     public const string NonexistentLocalTimeWarning = "nonexistent_local_time";
 
@@ -144,8 +143,21 @@ public sealed record EventResponse(
             model.Rule is not null,
             model.IsException,
             model.OccurrenceStart?.ToString(LocalTimeFormat, CultureInfo.InvariantCulture),
-            model.Rule is { } rule ? RecurrenceResponse.From(rule) : null,
-            model.ExceptionCount);
+            model.Rule is { } rule ? RecurrenceResponse.From(rule) : null);
+}
+
+public sealed record ResetOccurrenceResponse(string OccurrenceStart, string Title, bool Deleted);
+
+/// <summary>
+/// What a change to a series would reset, asked for with <c>preview=true</c>. Nothing was saved.
+/// </summary>
+public sealed record ChangePreviewResponse(IReadOnlyList<ResetOccurrenceResponse> Reset)
+{
+    public static ChangePreviewResponse From(EventModel model) =>
+        new([.. model.Reset.Select(occurrence => new ResetOccurrenceResponse(
+            occurrence.OccurrenceStart.ToString(EventResponse.LocalTimeFormat, CultureInfo.InvariantCulture),
+            occurrence.Title,
+            occurrence.Deleted))]);
 }
 
 /// <summary>One thing on the calendar. <c>id</c> is the identifier of the event, task or project that <c>kind</c> names.</summary>

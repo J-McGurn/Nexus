@@ -522,6 +522,12 @@
   max-width: var(--dialog-width);
 }
 
+.cal-reset {
+  max-height: 12rem;
+  overflow: auto;
+  padding-left: var(--space-4);
+}
+
 .cal-recurrence {
   margin: 0 0 var(--space-3);
   padding: var(--space-3);

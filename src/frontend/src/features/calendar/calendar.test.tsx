@@ -630,12 +630,35 @@ describe('repeating events', () => {
     await user.click(scope('All occurrences'));
     await user.click(within(question).getByRole('button', { name: 'Save' }));
 
-    const warning = await screen.findByRole('dialog', {
+    let warning = await screen.findByRole('dialog', {
       name: 'Reset changed occurrences?',
     });
     expect(warning).toHaveTextContent(
-      'This resets the 1 individually changed occurrence to the series.',
+      'does not fit 1 occurrence that you changed or deleted on its own',
     );
+    expect(within(warning).getByRole('listitem')).toHaveTextContent(
+      /6 January 2027: “Special” will lose the changes made to it alone/,
+    );
+    await expectNoAccessibilityViolations();
+    // Cancelling saves nothing, and leaves what was typed.
+    await user.click(within(warning).getByRole('button', { name: 'Cancel' }));
+    expect(api.matching('PUT', /calendar\/events/)).toHaveLength(1);
+    expect(api.matching('PUT', /preview=true/)).toHaveLength(1);
+    expect(api.calendar.exceptions).toHaveLength(1);
+    expect(api.calendar.events[0]!.startLocal).toBe('2026-12-16T09:00');
+    expect(within(editor).getByLabelText('Start time')).toHaveValue('10:00');
+
+    await user.click(
+      within(editor).getByRole('button', { name: 'Save changes' }),
+    );
+    const again = await screen.findByRole('dialog', {
+      name: 'Save “Stand-up”',
+    });
+    await user.click(scope('All occurrences'));
+    await user.click(within(again).getByRole('button', { name: 'Save' }));
+    warning = await screen.findByRole('dialog', {
+      name: 'Reset changed occurrences?',
+    });
     await user.click(
       within(warning).getByRole('button', { name: 'Save and reset' }),
     );

@@ -241,6 +241,9 @@ export class FakeCalendar {
     const rule = move
       ? event.recurrence
       : this.rule(body.recurrence as RecurrenceInput | undefined);
+    if (url.searchParams.get('preview') === 'true') {
+      return jsonResponse({ reset: this.resets(event, shown, changes, scope) });
+    }
     const answer = this.change(event, shown, changes, rule, scope, key);
     return jsonResponse(
       this.eventResponse(answer.shown, answer.event, answer.key),
@@ -309,9 +312,15 @@ export class FakeCalendar {
     };
     let holder = event;
     if (whole) {
+      const lost = new Set(
+        this.resets(event, shown, changes, scope).map(
+          (occurrence) => occurrence.occurrenceStart,
+        ),
+      );
       Object.assign(event, next, { recurrence: rule });
       this.exceptions = this.exceptions.filter(
-        (candidate) => candidate.eventId !== event.id,
+        (candidate) =>
+          candidate.eventId !== event.id || !lost.has(candidate.key),
       );
     } else {
       holder = {
@@ -329,6 +338,27 @@ export class FakeCalendar {
       ? this.keyOf(holder, this.first({ ...shown, ...changes }))
       : null;
     return { event: holder, shown: { ...holder, ...changes }, key: newKey };
+  }
+
+  /** A simpler rule than the server's: a new time of day or a new date resets every changed occurrence. */
+  private resets(
+    event: FakeEvent,
+    shown: FakeEvent,
+    changes: Partial<FakeEvent>,
+    scope: string | null,
+  ) {
+    const changed = { ...shown, ...changes };
+    const moved =
+      changed.startLocal !== shown.startLocal ||
+      changed.startDate !== shown.startDate;
+    if (scope !== 'series' || !moved) return [];
+    return this.exceptions
+      .filter((exception) => exception.eventId === event.id)
+      .map((exception) => ({
+        occurrenceStart: exception.key,
+        title: exception.values.title ?? event.title,
+        deleted: exception.cancelled,
+      }));
   }
 
   private remove(event: FakeEvent, scope: string | null, key: string | null) {
@@ -468,7 +498,6 @@ export class FakeCalendar {
       isRecurring: series.recurrence !== null,
       occurrenceStart: series.recurrence ? key : null,
       isException: own.some((exception) => exception.key === key),
-      exceptionCount: own.length,
     };
   }
 

@@ -180,7 +180,7 @@ public sealed class CalendarSeriesApiTests : IAsyncDisposable
         var march = Assert.Single(await OccurrencesAsync(client, "2027-03-01T00:00:00Z", "2027-04-01T00:00:00Z"));
         Assert.Equal((series.Id, true, Second, changed.Version), (march.Id, march.IsException, march.OccurrenceStart, march.Version));
         var read = await OccurrenceAsync(client, series.Id, Second);
-        Assert.Equal(("Moved stand-up", "2027-03-02T11:00", true, 1), (read.Title, read.StartLocal, read.IsException, read.ExceptionCount));
+        Assert.Equal(("Moved stand-up", "2027-03-02T11:00", true), (read.Title, read.StartLocal, read.IsException));
 
         // The series' version covers its occurrences: the old one is now stale for any of them.
         var stale = await PutAsync(client, series.Id, "occurrence", Third,
@@ -232,7 +232,7 @@ public sealed class CalendarSeriesApiTests : IAsyncDisposable
             ["01-04 09:00 Stand-up", "01-11 09:00 Early change", "01-18 09:00 Sync", "01-25 09:00 Late change", "02-01 09:00 Sync", "02-08 09:00 Sync"],
             await SummaryAsync(client));
         var old = await (await client.GetAsync($"{EventsPath}/{series.Id}")).ReadAsync<EventDto>();
-        Assert.Equal((new DateOnly(2027, 1, 17), "Stand-up", 1), (old.Recurrence!.Until, old.Title, old.ExceptionCount));
+        Assert.Equal((new DateOnly(2027, 1, 17), "Stand-up"), (old.Recurrence!.Until, old.Title));
         // The changed occurrence had its own title, and follows the new series in the field it had not changed.
         var carried = await OccurrenceAsync(client, later.Id, Fourth);
         Assert.Equal(("Late change", "Room 4", true), (carried.Title, carried.Location, carried.IsException));
@@ -291,7 +291,7 @@ public sealed class CalendarSeriesApiTests : IAsyncDisposable
             ["01-04 09:00 Daily sync", "01-11 09:00 Special", "01-25 09:00 Daily sync", "02-01 09:00 Daily sync", "02-08 09:00 Daily sync"],
             await SummaryAsync(client));
         var special = await OccurrenceAsync(client, series.Id, Second);
-        Assert.Equal(("Room 4", "2027-01-11T10:00", 2), (special.Location, special.EndLocal, special.ExceptionCount));
+        Assert.Equal(("Room 4", "2027-01-11T10:00"), (special.Location, special.EndLocal));
 
         // A new time of day resets the changed and deleted occurrences.
         await (await PutAsync(client, series.Id, "series", Fourth,
@@ -301,6 +301,48 @@ public sealed class CalendarSeriesApiTests : IAsyncDisposable
             ["01-04 11:00 Daily sync", "01-11 11:00 Daily sync", "01-18 11:00 Daily sync", "01-25 11:00 Daily sync", "02-01 11:00 Daily sync", "02-08 11:00 Daily sync"],
             await SummaryAsync(client));
         Assert.Equal(1L, await RowsAsync(calendar));
+    }
+
+    [Fact]
+    public async Task A_preview_lists_what_would_be_reset_and_saves_nothing()
+    {
+        var (client, calendar, series) = await SeriesAsync();
+        var version = (await (await PutAsync(client, series.Id, "occurrence", Second,
+            Body("Special", "2027-01-12T15:00", "2027-01-12T15:30", null, series.Version))).ReadAsync<EventDto>()).Version;
+        Assert.Equal(HttpStatusCode.NoContent, (await DeleteAsync(client, series.Id, "occurrence", Third, version)).StatusCode);
+        version = (await OccurrencesAsync(client))[0].Version;
+        var before = await SummaryAsync(client);
+        var rows = await RowsAsync(calendar);
+        var rule = new { frequency = "weekly", weekdays = new[] { "mo" }, ends = "onDate", until = "2027-02-08" };
+        async Task<List<ResetDto>> PreviewAsync(string scope, string occurrence, string start, string end, object? repeat) =>
+            (await (await client.PutAsync(
+                $"{EventsPath}/{series.Id}?scope={scope}&occurrenceStart={occurrence}&preview=true",
+                Body("Stand-up", start, end, repeat, version))).ReadAsync<PreviewDto>()).Reset;
+
+        // A new time of day resets the changed occurrence, and brings the deleted one back.
+        var moved = await PreviewAsync("series", Fourth, "2027-01-25T10:00", "2027-01-25T10:30", rule);
+        Assert.Equal([new ResetDto(Second, "Special", false), new ResetDto(Third, "Stand-up", true)], moved);
+        // From the fourth occurrence on, neither is affected.
+        Assert.Empty(await PreviewAsync("following", Fourth, "2027-01-25T10:00", "2027-01-25T10:30", rule));
+        // A change of text resets nothing.
+        Assert.Empty(await PreviewAsync("series", Fourth, Fourth, "2027-01-25T09:30", rule));
+        // A rule that no longer has those days loses the change, and the deleted occurrence does not come back.
+        var tuesdays = await PreviewAsync(
+            "series", Fourth, "2027-01-26T09:00", "2027-01-26T09:30",
+            new { frequency = "weekly", weekdays = new[] { "tu" }, ends = "onDate", until = "2027-02-09" });
+        Assert.Equal([new ResetDto(Second, "Special", false)], tuesdays);
+        // Not repeating at all loses the change too.
+        Assert.Equal([new ResetDto(Second, "Special", false)], await PreviewAsync("series", First, First, "2027-01-04T09:30", null));
+
+        var drag = await (await client.PostAsync(
+            $"{EventsPath}/{series.Id}/reschedule?scope=series&occurrenceStart={Fourth}&preview=true",
+            new { startLocal = "2027-01-25T11:00", endLocal = "2027-01-25T11:30", timeZoneId = "Europe/London", version }))
+            .ReadAsync<PreviewDto>();
+        Assert.Equal(2, drag.Reset.Count);
+
+        Assert.Equal(before, await SummaryAsync(client));
+        Assert.Equal(rows, await RowsAsync(calendar));
+        Assert.Equal(version, (await OccurrencesAsync(client))[0].Version);
     }
 
     [Fact]

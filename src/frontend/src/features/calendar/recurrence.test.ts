@@ -15,7 +15,7 @@ import {
   recurrenceProblems,
   valuesOfRecurrence,
 } from './recurrenceValues';
-import { resetWarning } from './scope';
+import { resetLine } from './scope';
 
 interface Case {
   name: string;
@@ -180,17 +180,22 @@ describe('the repeat fields', () => {
 });
 
 describe('the warning about individually changed occurrences', () => {
-  it('is given only when a change can lose them', () => {
-    const time = { time: true, dates: false };
-    expect(resetWarning('series', 2, time)).toBe(
-      'This resets the 2 individually changed occurrences to the series.',
+  it('says which occurrence and what happens to it', () => {
+    expect(
+      resetLine({
+        occurrenceStart: '2027-01-06T09:00',
+        title: 'Special',
+        deleted: false,
+      }),
+    ).toMatch(
+      /6 January 2027: “Special” will lose the changes made to it alone\.$/,
     );
-    expect(resetWarning('following', 2, time)).toContain('from this one on');
-    expect(resetWarning('series', 1, { time: false, dates: true })).toContain(
-      'no longer fall on a repeat date',
-    );
-    expect(resetWarning('occurrence', 2, time)).toBeNull();
-    expect(resetWarning('series', 0, time)).toBeNull();
-    expect(resetWarning('series', 2, { time: false, dates: false })).toBeNull();
+    expect(
+      resetLine({
+        occurrenceStart: '2027-01-13T09:00',
+        title: 'Stand-up',
+        deleted: true,
+      }),
+    ).toMatch(/13 January 2027: you deleted this one, and it will be back\.$/);
   });
 });

@@ -178,7 +178,7 @@ public sealed class CalendarService(
         if (occurrenceStart is not { } key)
         {
             return new ServiceResult<EventModel>.Ok(
-                ToModel(series, row.Version) with { Rule = rule, ExceptionCount = exceptions.Count });
+                ToModel(series, row.Version) with { Rule = rule });
         }
 
         var changed = exceptions.SingleOrDefault(e => e.OriginalStartLocal == key);
@@ -196,7 +196,6 @@ public sealed class CalendarService(
             Rule = rule,
             OccurrenceStart = key,
             IsException = changed is not null,
-            ExceptionCount = exceptions.Count,
         });
     }
 
@@ -481,6 +480,12 @@ public sealed class CalendarService(
             answer = result;
         }
 
+        if (target.Preview)
+        {
+            // What was changed in memory is dropped with the request.
+            return new ServiceResult<EventModel>.Ok(answer with { Version = ConcurrencyToken.Format(version) });
+        }
+
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -611,7 +616,8 @@ public sealed class CalendarService(
             rows = [.. exceptions.Where(e => e.OriginalStartLocal >= key)];
         }
 
-        foreach (var row in rows)
+        var reset = new List<ResetOccurrence>();
+        foreach (var row in rows.OrderBy(row => row.OriginalStartLocal))
         {
             var rowKey = row.OriginalStartLocal!.Value;
             var rowDay = DateOnly.FromDateTime(rowKey);
@@ -623,6 +629,17 @@ public sealed class CalendarService(
                 && Produces(schedule, newRule, rowKey);
             if (!keeps)
             {
+                // The occurrence a split starts at is carried over in the request itself. A deleted occurrence is only
+                // a loss if the series would have one on that day again.
+                var carried = !whole && rowKey == key;
+                var returns = newRule is null
+                    ? rowDay == schedule.FirstDay
+                    : expander.Days(newRule, schedule.FirstDay, rowDay, rowDay).Any();
+                if (!carried && (row.Status == EventStatus.Confirmed || returns))
+                {
+                    reset.Add(new ResetOccurrence(rowKey, row.Title, row.Status == EventStatus.Cancelled));
+                }
+
                 db.CalendarEvents.Remove(row);
                 continue;
             }
@@ -648,6 +665,7 @@ public sealed class CalendarService(
         var opened = schedule.OccurrenceKey(requested.Schedule.FirstDay);
         return ToModel(holder, 0, adjustments) with
         {
+            Reset = reset,
             Rule = newRule,
             OccurrenceStart = newRule is null
                 ? null
