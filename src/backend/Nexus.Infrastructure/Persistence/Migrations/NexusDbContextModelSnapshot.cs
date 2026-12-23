@@ -319,6 +319,11 @@ namespace Nexus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(2048)
                         .HasColumnType("character varying(2048)");
 
+                    b.Property<int>("GuestCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<bool>("IsAllDay")
                         .HasColumnType("boolean");
 
@@ -425,6 +430,128 @@ namespace Nexus.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_CalendarEvents_Status", "\"Status\" IN ('Confirmed', 'Cancelled')");
 
                             t.HasCheckConstraint("CK_CalendarEvents_Title_NotBlank", "char_length(btrim(\"Title\")) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Calendars.CalendarSyncNotice", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CalendarId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DismissedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Subject")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId", "CreatedUtc");
+
+                    b.ToTable("CalendarSyncNotices", (string)null);
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Calendars.CalendarSyncOperation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AfterExternalEventId")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("CalendarId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CompletedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Etag")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<Guid?>("EventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EventTitle")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ExternalEventId")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<int>("Fields")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("NextAttemptUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("OriginalStartLocal")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("RequestedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId", "CalendarId");
+
+                    b.HasIndex("OwnerId", "ExternalEventId");
+
+                    b.HasIndex("OwnerId", "AccountId", "State", "RequestedUtc");
+
+                    b.ToTable("CalendarSyncOperations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CalendarSyncOperations_Kind", "\"Kind\" IN ('Create', 'Update', 'Delete', 'InstanceUpdate', 'InstanceDelete')");
+
+                            t.HasCheckConstraint("CK_CalendarSyncOperations_State", "\"State\" IN ('Pending', 'Done', 'Failed', 'Cancelled')");
                         });
                 });
 
@@ -1218,6 +1345,38 @@ namespace Nexus.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OwnerId", "CalendarId", "RecurringEventId")
                         .HasPrincipalKey("OwnerId", "CalendarId", "Id")
                         .OnDelete(DeleteBehavior.Cascade);
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Calendars.CalendarSyncNotice", b =>
+                {
+                    b.HasOne("Nexus.Infrastructure.Identity.NexusUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Nexus.Domain.Calendars.CalendarSyncOperation", b =>
+                {
+                    b.HasOne("Nexus.Infrastructure.Identity.NexusUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Calendars.CalendarAccount", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId", "AccountId")
+                        .HasPrincipalKey("OwnerId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Calendars.NexusCalendar", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId", "CalendarId")
+                        .HasPrincipalKey("OwnerId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Nexus.Domain.Calendars.ExternalCalendarSyncState", b =>

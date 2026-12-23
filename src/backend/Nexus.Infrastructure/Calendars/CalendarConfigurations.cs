@@ -90,6 +90,7 @@ internal sealed class CalendarEventConfiguration : IEntityTypeConfiguration<Cale
         });
 
         builder.HasKey(e => e.Id);
+        builder.Property(e => e.GuestCount).HasDefaultValue(0);
         builder.Property(e => e.Id).ValueGeneratedNever();
         builder.Property(e => e.Origin).HasConversion<string>().HasMaxLength(16).IsRequired();
         builder.Property(e => e.Title).HasMaxLength(CalendarEvent.TitleMaxLength).IsRequired();

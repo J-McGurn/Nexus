@@ -37,6 +37,9 @@ public sealed record GoogleEvent(
     string? HtmlLink)
 {
     public const string Cancelled = "cancelled";
+
+    /// <summary>The guests besides the user, rooms not counted. Nothing else about them is taken.</summary>
+    public int GuestCount { get; init; }
 }
 
 /// <param name="TimeZone">The calendar's zone, for an event that names none.</param>
@@ -54,6 +57,12 @@ public enum GoogleFailure
     SyncTokenExpired,
     Unavailable,
     Rejected,
+
+    /// <summary>An event with this identifier already exists.</summary>
+    Duplicate,
+
+    /// <summary>The event changed since the version that was named.</summary>
+    Changed,
 }
 
 /// <summary>A call to Google failed. It says how, and carries nothing of the request, which may name the user.</summary>
@@ -61,6 +70,30 @@ public sealed class GoogleApiException(GoogleFailure failure, Exception? inner =
     : Exception($"A call to Google failed: {failure}.", inner)
 {
     public GoogleFailure Failure { get; } = failure;
+}
+
+/// <summary>
+/// An event, or the parts of one, as they are sent to Google. A part that is null is not sent, and Google keeps what
+/// it has. Empty text clears a field.
+/// </summary>
+public sealed record GoogleEventWrite
+{
+    public string? Id { get; init; }
+
+    public string? Status { get; init; }
+
+    public string? Summary { get; init; }
+
+    public string? Description { get; init; }
+
+    public string? Location { get; init; }
+
+    public GoogleEventTime? Start { get; init; }
+
+    public GoogleEventTime? End { get; init; }
+
+    /// <summary>The series' rule lines. Empty stops the event repeating.</summary>
+    public IReadOnlyList<string>? Recurrence { get; init; }
 }
 
 /// <summary>Every call to Google. It returns Application models, never Google's own types.</summary>
@@ -89,4 +122,32 @@ public interface IGoogleCalendarClient
         string? syncToken,
         string? pageToken,
         CancellationToken cancellationToken);
+
+    /// <summary>One event, or null when there is none. A deleted one can still be returned, as cancelled.</summary>
+    Task<GoogleEvent?> GetEventAsync(
+        string accessToken, string calendarId, string eventId, CancellationToken cancellationToken);
+
+    /// <summary>The occurrence of a series that was, or is, at this original start, or null.</summary>
+    Task<GoogleEvent?> FindInstanceAsync(
+        string accessToken,
+        string calendarId,
+        string seriesId,
+        GoogleEventTime originalStart,
+        CancellationToken cancellationToken);
+
+    /// <summary>Creates an event under the identifier it carries. Nobody is told by Google.</summary>
+    Task<GoogleEvent> InsertEventAsync(
+        string accessToken, string calendarId, GoogleEventWrite write, CancellationToken cancellationToken);
+
+    /// <summary>Changes the parts that are given, if the event is still at <paramref name="etag"/>.</summary>
+    Task<GoogleEvent> PatchEventAsync(
+        string accessToken,
+        string calendarId,
+        string eventId,
+        GoogleEventWrite write,
+        string? etag,
+        CancellationToken cancellationToken);
+
+    Task DeleteEventAsync(
+        string accessToken, string calendarId, string eventId, string? etag, CancellationToken cancellationToken);
 }

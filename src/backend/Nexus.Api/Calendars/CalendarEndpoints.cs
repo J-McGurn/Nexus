@@ -109,7 +109,11 @@ public static class CalendarEndpoints
     }
 
     private static async Task<IResult> CreateEventAsync(
-        CreateEventRequest request, ICalendarService service, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+        CreateEventRequest request,
+        ICalendarService service,
+        CalendarSyncSignal signal,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
     {
         var errors = new ValidationErrors();
         Guid? calendarId = Guid.TryParse(request.CalendarId, out var parsed) ? parsed : null;
@@ -125,6 +129,7 @@ public static class CalendarEndpoints
             new CreateEventCommand(
                 calendarId, request.Title, request.Description, request.Location, request.AllDay, schedule, recurrence),
             cancellationToken);
+        Wake(signal, result);
         Log(loggerFactory, result, "created");
         return result is ServiceResult<EventModel>.Invalid invalid && invalid.Errors.ContainsKey("timeZoneId")
             ? CalendarProblems.InvalidTimeZone(invalid.Errors.ToDictionary())
@@ -148,6 +153,7 @@ public static class CalendarEndpoints
         bool? preview,
         UpdateEventRequest request,
         ICalendarService service,
+        CalendarSyncSignal signal,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -167,6 +173,7 @@ public static class CalendarEndpoints
                 request.Title, request.Description, request.Location, request.AllDay, schedule, request.Version,
                 recurrence, target),
             cancellationToken);
+        Wake(signal, result);
         return Answer(result, target, loggerFactory, "updated");
     }
 
@@ -177,6 +184,7 @@ public static class CalendarEndpoints
         bool? preview,
         RescheduleEventRequest request,
         ICalendarService service,
+        CalendarSyncSignal signal,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -191,6 +199,7 @@ public static class CalendarEndpoints
 
         var result = await service.RescheduleEventAsync(
             id, new RescheduleEventCommand(schedule, request.Version, target), cancellationToken);
+        Wake(signal, result);
         return Answer(result, target, loggerFactory, "rescheduled");
     }
 
@@ -200,6 +209,7 @@ public static class CalendarEndpoints
         string? scope,
         string? occurrenceStart,
         ICalendarService service,
+        CalendarSyncSignal signal,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -215,7 +225,7 @@ public static class CalendarEndpoints
         if (target.Scope is null)
         {
             var existing = await service.GetEventAsync(id, null, cancellationToken);
-            if (existing is ServiceResult<EventModel>.Ok { Value: { IsRecurring: true, Origin: EventOrigin.Nexus } })
+            if (existing is ServiceResult<EventModel>.Ok { Value.IsRecurring: true })
             {
                 errors.Add("scope", CalendarRules.ScopeRequiredMessage);
                 return TypedResults.ValidationProblem(errors.ToDictionary());
@@ -230,10 +240,20 @@ public static class CalendarEndpoints
         var result = await service.DeleteEventAsync(id, expected, target, cancellationToken);
         if (result is ServiceResult.Ok)
         {
+            // What was deleted may have been Google's.
+            signal.Wake();
             loggerFactory.CreateLogger(Category).LogInformation("Event {EventId} deleted.", id);
         }
 
         return result.ToNoContent();
+    }
+
+    private static void Wake(CalendarSyncSignal signal, ServiceResult<EventModel> result)
+    {
+        if (result is ServiceResult<EventModel>.Ok { Value.Send: SendState.Pending })
+        {
+            signal.Wake();
+        }
     }
 
     // A preview saved nothing, so it is not logged as a change.

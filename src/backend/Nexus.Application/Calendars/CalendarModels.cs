@@ -120,11 +120,31 @@ public sealed record EventModel(
     /// <summary>The provider's page for a mirrored event.</summary>
     public string? WebLink { get; init; }
 
+    /// <summary>How many guests the provider says a mirrored event has.</summary>
+    public int GuestCount { get; init; }
+
+    /// <summary>Whether a change to it has still to reach the provider.</summary>
+    public SendState Send { get; init; }
+
+    /// <summary>Why the provider refused a change.</summary>
+    public string? SendError { get; init; }
+
     /// <summary>The event repeats. A mirrored series may follow a rule that <see cref="Rule"/> cannot describe.</summary>
     public bool IsRecurring { get; init; }
 
     /// <summary>The occurrences that a change to a series reset, in order.</summary>
     public IReadOnlyList<ResetOccurrence> Reset { get; init; } = [];
+}
+
+/// <summary>Where a change to a provider's event has got to.</summary>
+public enum SendState
+{
+    /// <summary>The provider holds what NEXUS shows.</summary>
+    Sent,
+    Pending,
+
+    /// <summary>The provider refused it.</summary>
+    Failed,
 }
 
 public enum CalendarItemKind
@@ -168,6 +188,9 @@ public sealed record CalendarItem(
     public bool IsRecurring { get; init; }
 
     public EventOrigin Origin { get; init; }
+
+    /// <summary>Whether a change to it has still to reach the provider.</summary>
+    public SendState Send { get; init; }
 
     /// <summary>Whether NEXUS can change the entry.</summary>
     public bool Editable { get; init; } = true;

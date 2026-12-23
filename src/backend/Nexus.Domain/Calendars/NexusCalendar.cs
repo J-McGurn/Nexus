@@ -96,6 +96,23 @@ public sealed class NexusCalendar : IOwnedByUser
         UpdatedUtc = now;
     }
 
+    /// <summary>Whether NEXUS may change the events of a calendar whose role allows it.</summary>
+    public void Allow(bool modification, DateTimeOffset now)
+    {
+        if (Kind != CalendarKind.Google || (modification && !RoleAllowsChanges(AccessRole!)))
+        {
+            throw new InvalidOperationException("This calendar cannot be made changeable.");
+        }
+
+        if (CanModify == modification)
+        {
+            return;
+        }
+
+        CanModify = modification;
+        UpdatedUtc = now;
+    }
+
     public void Select(bool selected, DateTimeOffset now)
     {
         if (Kind != CalendarKind.Google)

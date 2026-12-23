@@ -26,7 +26,8 @@ public static class ServiceResultHttp
     {
         ServiceResult.Ok => TypedResults.NoContent(),
         ServiceResult.NotFound => TypedResults.NotFound(),
-        ServiceResult.Conflict => Conflict(),
+        ServiceResult.Conflict { Code: null } => Conflict(),
+        ServiceResult.Conflict refused => Refused(refused.Code, refused.Detail),
         ServiceResult.Forbidden forbidden => Forbidden(forbidden.Code, forbidden.Detail),
         _ => throw new InvalidOperationException($"Unknown result {result.GetType().Name}."),
     };

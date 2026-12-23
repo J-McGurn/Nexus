@@ -95,6 +95,7 @@ internal static class GoogleEventMirror
             // Only a link a browser can safely follow.
             source.HtmlLink is { Length: <= CalendarEvent.ExternalLinkMaxLength } link
                 && link.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? link : null,
+            source.GuestCount,
             now);
     }
 

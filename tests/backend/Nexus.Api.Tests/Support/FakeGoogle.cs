@@ -63,15 +63,44 @@ internal sealed class FakeGoogle : HttpMessageHandler
         return (parameters["state"], parameters);
     }
 
+    /// <summary>Answers the next write as unavailable after carrying it out, as when a response is lost.</summary>
+    public bool LoseNextWriteResponse { get; set; }
+
+    /// <summary>The event as Google holds it now, or null.</summary>
+    public JsonObject? Stored(string calendarId, string id)
+    {
+        lock (_lock)
+        {
+            return EventsOf(calendarId).TryGetValue(id, out var found) ? (JsonObject)found.Event.DeepClone() : null;
+        }
+    }
+
+    public IReadOnlyList<JsonObject> All(string calendarId)
+    {
+        lock (_lock)
+        {
+            return [.. EventsOf(calendarId).Values.Select(e => (JsonObject)e.Event.DeepClone())];
+        }
+    }
+
+    /// <summary>The writes asked of Google, as their method and the part of the address after the calendar.</summary>
+    public List<(string Method, string Url, string Body)> Writes()
+    {
+        lock (_lock)
+        {
+            return [.. Requests.Where(r => r.Method != "GET" && r.Url.Contains("/calendar/v3/", StringComparison.Ordinal))];
+        }
+    }
+
     /// <summary>Adds or changes an event, as if the user did so in Google.</summary>
-    public JsonObject Put(string calendarId, JsonObject googleEvent)
+    public JsonObject Put(string calendarId, JsonObject googleEvent, DateTimeOffset? updated = null)
     {
         lock (_lock)
         {
             var id = googleEvent["id"]!.GetValue<string>();
             _sequence++;
             googleEvent["status"] ??= "confirmed";
-            googleEvent["updated"] = Stamp(_sequence);
+            googleEvent["updated"] = updated is { } at ? Written(at) : Stamp(_sequence);
             googleEvent["etag"] = $"\"{_sequence}\"";
             EventsOf(calendarId)[id] = (_sequence, googleEvent);
             return googleEvent;
@@ -79,8 +108,8 @@ internal sealed class FakeGoogle : HttpMessageHandler
     }
 
     /// <summary>Deletes an event: a later read says it is cancelled, with only its identifier.</summary>
-    public void Delete(string calendarId, string id) =>
-        Put(calendarId, new JsonObject { ["id"] = id, ["status"] = "cancelled" });
+    public void Delete(string calendarId, string id, DateTimeOffset? updated = null) =>
+        Put(calendarId, new JsonObject { ["id"] = id, ["status"] = "cancelled" }, updated);
 
     public void ExpireSyncTokens()
     {
@@ -154,10 +183,28 @@ internal sealed class FakeGoogle : HttpMessageHandler
                 return Json(new JsonObject { ["items"] = new JsonArray([.. Calendars.Select(c => c.DeepClone())]) });
             }
 
-            var segments = path.Split('/');
-            return segments is [_, "calendar", "v3", "calendars", var id, "events"]
-                ? Events(Uri.UnescapeDataString(id), HttpUtility.ParseQueryString(request.RequestUri.Query))
-                : new HttpResponseMessage(HttpStatusCode.NotFound);
+            var segments = path.Split('/').Select(Uri.UnescapeDataString).ToArray();
+            var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
+            var method = request.Method.Method;
+            var answer = segments switch
+            {
+                [_, "calendar", "v3", "calendars", var calendar, "events"] when method == "GET" => Events(calendar, query),
+                [_, "calendar", "v3", "calendars", var calendar, "events"] when method == "POST" =>
+                    Insert(calendar, (JsonObject)JsonNode.Parse(body)!),
+                [_, "calendar", "v3", "calendars", var calendar, "events", var eventId] =>
+                    One(method, calendar, eventId, body, request.Headers.IfMatch.FirstOrDefault()?.Tag
+                        ?? (request.Headers.TryGetValues("If-Match", out var tags) ? tags.First() : null)),
+                [_, "calendar", "v3", "calendars", var calendar, "events", var seriesId, "instances"] =>
+                    Instances(calendar, seriesId, query["originalStart"]!),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound),
+            };
+            if (method != "GET" && LoseNextWriteResponse)
+            {
+                LoseNextWriteResponse = false;
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            }
+
+            return answer;
         }
     }
 
@@ -222,11 +269,139 @@ internal sealed class FakeGoogle : HttpMessageHandler
         return Json(answer);
     }
 
+    private HttpResponseMessage Insert(string calendarId, JsonObject sent)
+    {
+        var id = sent["id"]!.GetValue<string>();
+        if (EventsOf(calendarId).ContainsKey(id))
+        {
+            return new HttpResponseMessage(HttpStatusCode.Conflict);
+        }
+
+        sent["htmlLink"] = $"https://calendar.google.com/calendar/event?eid={id}";
+        return Json(Stored(calendarId, Put(calendarId, Cleaned(sent))));
+    }
+
+    private JsonObject Stored(string calendarId, JsonObject stored) =>
+        (JsonObject)EventsOf(calendarId)[stored["id"]!.GetValue<string>()].Event.DeepClone();
+
+    private HttpResponseMessage One(string method, string calendarId, string id, string body, string? ifMatch)
+    {
+        var existing = EventsOf(calendarId).TryGetValue(id, out var found) ? found.Event : Occurrence(calendarId, id);
+        if (existing is null)
+        {
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        if (method == "GET")
+        {
+            return Json(existing.DeepClone());
+        }
+
+        if (method == "DELETE" && existing["status"]!.GetValue<string>() == "cancelled")
+        {
+            return new HttpResponseMessage(HttpStatusCode.Gone);
+        }
+
+        if (ifMatch is not null && existing["etag"]!.GetValue<string>() != ifMatch)
+        {
+            return new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
+        }
+
+        var changed = (JsonObject)existing.DeepClone();
+        if (method == "DELETE")
+        {
+            changed["status"] = "cancelled";
+            Put(calendarId, changed);
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+
+        foreach (var (name, value) in (JsonObject)JsonNode.Parse(body)!)
+        {
+            changed[name] = value?.DeepClone();
+        }
+
+        Put(calendarId, Cleaned(changed));
+        return Json(Stored(calendarId, changed));
+    }
+
+    // A patch clears what it sends as null.
+    private static JsonObject Cleaned(JsonObject googleEvent)
+    {
+        foreach (var time in new[] { "start", "end", "originalStartTime" })
+        {
+            if (googleEvent[time] is JsonObject value)
+            {
+                foreach (var name in value.Where(p => p.Value is null).Select(p => p.Key).ToList())
+                {
+                    value.Remove(name);
+                }
+            }
+        }
+
+        return googleEvent;
+    }
+
+    private HttpResponseMessage Instances(string calendarId, string seriesId, string originalStart)
+    {
+        var allDay = originalStart.Length == 10;
+        var stamp = allDay
+            ? originalStart.Replace("-", string.Empty)
+            : DateTimeOffset.Parse(originalStart, System.Globalization.CultureInfo.InvariantCulture)
+                .ToUniversalTime().ToString("yyyyMMdd'T'HHmmss'Z'");
+        var id = $"{seriesId}_{stamp}";
+        var instance = EventsOf(calendarId).TryGetValue(id, out var found) ? found.Event : Occurrence(calendarId, id);
+        return Json(new JsonObject
+        {
+            ["items"] = instance is null ? [] : new JsonArray(instance.DeepClone()),
+        });
+    }
+
+    // An occurrence that was never changed: Google knows it by its series and original start.
+    private JsonObject? Occurrence(string calendarId, string id)
+    {
+        var split = id.LastIndexOf('_');
+        if (split < 0 || !EventsOf(calendarId).TryGetValue(id[..split], out var series)
+            || series.Event["recurrence"] is null)
+        {
+            return null;
+        }
+
+        var stamp = id[(split + 1)..];
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var master = series.Event;
+        var instance = (JsonObject)master.DeepClone();
+        instance.Remove("recurrence");
+        instance["id"] = id;
+        instance["recurringEventId"] = id[..split];
+        if (stamp.Length == 8)
+        {
+            var day = DateOnly.ParseExact(stamp, "yyyyMMdd", culture);
+            instance["start"] = new JsonObject { ["date"] = day.ToString("yyyy-MM-dd") };
+            instance["end"] = new JsonObject { ["date"] = day.AddDays(1).ToString("yyyy-MM-dd") };
+            instance["originalStartTime"] = instance["start"]!.DeepClone();
+        }
+        else
+        {
+            var at = DateTimeOffset.ParseExact(stamp, "yyyyMMdd'T'HHmmss'Z'", culture, System.Globalization.DateTimeStyles.AssumeUniversal);
+            var length = DateTimeOffset.Parse(master["end"]!["dateTime"]!.GetValue<string>(), culture)
+                - DateTimeOffset.Parse(master["start"]!["dateTime"]!.GetValue<string>(), culture);
+            var zone = master["start"]!["timeZone"]!.GetValue<string>();
+            instance["start"] = new JsonObject { ["dateTime"] = Written(at), ["timeZone"] = zone };
+            instance["end"] = new JsonObject { ["dateTime"] = Written(at + length), ["timeZone"] = zone };
+            instance["originalStartTime"] = instance["start"]!.DeepClone();
+        }
+
+        return instance;
+    }
+
     private Dictionary<string, (int Changed, JsonObject Event)> EventsOf(string calendarId) =>
         _events.TryGetValue(calendarId, out var events) ? events : _events[calendarId] = new(StringComparer.Ordinal);
 
-    private static string Stamp(int sequence) =>
-        new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero).AddSeconds(sequence).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+    private readonly DateTimeOffset _began = DateTimeOffset.UtcNow.AddDays(-1);
+
+    private string Stamp(int sequence) => Written(_began.AddSeconds(sequence));
+
+    private static string Written(DateTimeOffset at) => at.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
 
     private static HttpResponseMessage Json(JsonNode body, HttpStatusCode status = HttpStatusCode.OK) =>
         new(status) { Content = new StringContent(body.ToJsonString(JsonSerializerOptions.Web), Encoding.UTF8, "application/json") };

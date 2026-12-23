@@ -39,7 +39,10 @@ internal sealed record EventDto(
     bool IsException,
     string? OccurrenceStart,
     RecurrenceDto? Recurrence,
-    string? WebLink);
+    string? WebLink,
+    int GuestCount,
+    string Sync,
+    string? SyncError);
 
 internal sealed record ResetDto(string OccurrenceStart, string Title, bool Deleted);
 
@@ -68,7 +71,8 @@ internal sealed record ItemDto(
     bool IsException,
     string? OccurrenceStart,
     string Origin,
-    bool Editable);
+    bool Editable,
+    string Sync);
 
 internal sealed record ItemsDto(List<ItemDto> Items, bool Truncated);
 

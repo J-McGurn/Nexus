@@ -54,6 +54,10 @@ public sealed class NexusDbContext(DbContextOptions<NexusDbContext> options, ICu
 
     public DbSet<ExternalCalendarSyncState> ExternalCalendarSyncStates => Set<ExternalCalendarSyncState>();
 
+    public DbSet<CalendarSyncOperation> CalendarSyncOperations => Set<CalendarSyncOperation>();
+
+    public DbSet<CalendarSyncNotice> CalendarSyncNotices => Set<CalendarSyncNotice>();
+
     // Read by the query filter for every query this context instance runs. It is null when there is no
     // authenticated user, and then no owned row matches, so anonymous and background contexts see nothing.
     private Guid? CurrentUserId => currentUser.UserId;

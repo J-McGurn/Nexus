@@ -7,6 +7,7 @@ using Nexus.Domain.Calendars;
 using Nexus.Domain.Projects;
 using Nexus.Domain.Tasks;
 using Nexus.Domain.Time;
+using Nexus.Infrastructure.Calendars.Google;
 using Nexus.Infrastructure.Persistence;
 
 namespace Nexus.Infrastructure.Calendars;
@@ -101,7 +102,20 @@ public sealed class CalendarService(
 
         // One more than the limit from each source is enough to know that there is more.
         const int Fetch = CalendarRules.ItemsMax + 1;
-        var events = await EventItemsAsync(ownerId, unchosen, start, end, fromDay, toDay, Fetch, cancellationToken);
+        // Which Google calendars can be written to, and which events are still on their way to Google.
+        var connected = await db.CalendarAccounts.AsNoTracking()
+            .Where(a => a.OwnerId == ownerId && a.Status == CalendarAccountStatus.Connected)
+            .Select(a => a.Id)
+            .ToListAsync(cancellationToken);
+        var writable = all
+            .Where(row => row.Calendar is { IsSelected: true, CanModify: true, AccountId: { } account } && connected.Contains(account))
+            .Select(row => row.Calendar.Id)
+            .ToHashSet();
+        var sending = connected.Count == 0 && all.All(row => row.Calendar.AccountId is null)
+            ? SendStates.None
+            : await SendStates.ReadAsync(db, ownerId, cancellationToken);
+        var events = await EventItemsAsync(
+            ownerId, unchosen, new Marks(writable, sending), start, end, fromDay, toDay, Fetch, cancellationToken);
 
         var tasks = await db.Tasks.AsNoTracking()
             .Where(t => t.OwnerId == ownerId && t.DueDate >= fromDay && t.DueDate < toDay && t.Status != TaskItemStatus.Cancelled)
@@ -169,14 +183,31 @@ public sealed class CalendarService(
         }
 
         var series = row.Event;
+        if (series.Origin == EventOrigin.Google)
+        {
+            var sending = await SendStates.ReadAsync(db, ownerId, cancellationToken);
+            var mirrored = series.RecurrenceRule is null
+                ? new ServiceResult<EventModel>.Ok(ToModel(series, row.Version))
+                : await MirroredOccurrenceAsync(series, row.Version, occurrenceStart, cancellationToken);
+            if (mirrored is not ServiceResult<EventModel>.Ok { Value: var found })
+            {
+                return mirrored;
+            }
+
+            // An occurrence's own row, where it has one, can be on its way apart from its series.
+            var own = found.IsException
+                ? await db.CalendarEvents.AsNoTracking()
+                    .Where(e => e.OwnerId == ownerId && e.RecurringEventId == id && e.OriginalStartLocal == occurrenceStart)
+                    .Select(e => e.Id)
+                    .ToListAsync(cancellationToken)
+                : [];
+            var (state, error) = sending.Of([series.Id, .. own]);
+            return new ServiceResult<EventModel>.Ok(found with { Send = state, SendError = error });
+        }
+
         if (series.RecurrenceRule is null)
         {
             return new ServiceResult<EventModel>.Ok(ToModel(series, row.Version));
-        }
-
-        if (series.Origin == EventOrigin.Google)
-        {
-            return await MirroredOccurrenceAsync(series, row.Version, occurrenceStart, cancellationToken);
         }
 
         var rule = RuleOf(series);
@@ -211,11 +242,7 @@ public sealed class CalendarService(
     private async Task<ServiceResult<EventModel>> MirroredOccurrenceAsync(
         CalendarEvent series, uint version, DateTime? occurrenceStart, CancellationToken cancellationToken)
     {
-        var zone = series.IsAllDay ? null : TimeZoneInfo.FindSystemTimeZoneById(series.TimeZoneId!);
-        // The day a week starts on changes nothing in a description, and Google often names it.
-        var described = string.Join(';', series.RecurrenceRule!.Split(';')
-            .Where(part => !part.StartsWith("WKST=", StringComparison.OrdinalIgnoreCase)));
-        var rule = RecurrenceRule.TryParse(described, zone, out var read) ? read : null;
+        var rule = ReadRule(series);
         var model = ToModel(series, version) with { Rule = rule, IsRecurring = true };
         if (occurrenceStart is not { } key)
         {
@@ -278,9 +305,16 @@ public sealed class CalendarService(
                 .SingleOrDefaultAsync(cancellationToken)
             : null;
 
+        NexusCalendar? google = null;
         if (kind == CalendarKind.Google)
         {
-            return new ServiceResult<EventModel>.Forbidden(CalendarRules.ReadOnlyCode, CalendarRules.ReadOnlyMessage);
+            var (calendar, refusal) = await WritableAsync(command.CalendarId!.Value, cancellationToken);
+            if (refusal is not null)
+            {
+                return refusal.As<EventModel>();
+            }
+
+            google = calendar;
         }
 
         // Another user's calendar and one that does not exist are refused with the same message.
@@ -288,7 +322,7 @@ public sealed class CalendarService(
         {
             errors.Add("calendarId", CalendarRules.InvalidCalendarMessage);
         }
-        else if (kind != CalendarKind.Personal)
+        else if (kind is not (CalendarKind.Personal or CalendarKind.Google))
         {
             errors.Add("calendarId", CalendarRules.CalendarHoldsNoEventsMessage);
         }
@@ -303,12 +337,19 @@ public sealed class CalendarService(
             ownerId, command.CalendarId!.Value, title, description, location, schedule!, now);
         created.Repeat(rule, now);
         db.CalendarEvents.Add(created);
+        if (google is not null)
+        {
+            await GoogleOutbox.RecordAsync(db, google, now, cancellationToken);
+        }
+
         await db.SaveChangesAsync(cancellationToken);
+        await DueNowAsync(google, now, cancellationToken);
         return new ServiceResult<EventModel>.Ok(
             ToModel(created, ConcurrencyToken.Read(db.Entry(created)), adjustments) with
             {
                 Rule = rule,
                 OccurrenceStart = rule is null ? null : schedule!.OccurrenceKey(schedule.FirstDay),
+                Send = google is null ? SendState.Sent : SendState.Pending,
             });
     }
 
@@ -377,9 +418,17 @@ public sealed class CalendarService(
             return new ServiceResult.NotFound();
         }
 
+        NexusCalendar? google = null;
         if (series.Origin == EventOrigin.Google)
         {
-            return new ServiceResult.Forbidden(CalendarRules.ReadOnlyCode, CalendarRules.ReadOnlyMessage);
+            var (calendar, refusal) = await WritableAsync(series.CalendarId, cancellationToken);
+            refusal ??= target.Scope is EditScope.Occurrence or EditScope.Following ? Uneditable(series) : null;
+            if (refusal is not null)
+            {
+                return refusal.Plain();
+            }
+
+            google = calendar;
         }
 
         var entry = db.Entry(series);
@@ -436,6 +485,12 @@ public sealed class CalendarService(
             }
         }
 
+        var deletedAt = time.GetStorableUtcNow();
+        if (google is not null)
+        {
+            await GoogleOutbox.RecordAsync(db, google, deletedAt, cancellationToken);
+        }
+
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -445,6 +500,7 @@ public sealed class CalendarService(
             return new ServiceResult.Conflict();
         }
 
+        await DueNowAsync(google, deletedAt, cancellationToken);
         return new ServiceResult.Ok();
     }
 
@@ -488,9 +544,17 @@ public sealed class CalendarService(
             return new ServiceResult<EventModel>.NotFound();
         }
 
+        NexusCalendar? google = null;
         if (series.Origin == EventOrigin.Google)
         {
-            return new ServiceResult<EventModel>.Forbidden(CalendarRules.ReadOnlyCode, CalendarRules.ReadOnlyMessage);
+            var (calendar, refusal) = await WritableAsync(series.CalendarId, cancellationToken);
+            refusal ??= Uneditable(series);
+            if (refusal is not null)
+            {
+                return refusal.As<EventModel>();
+            }
+
+            google = calendar;
         }
 
         // Compared here so that a stale request is refused even when it would change nothing, and set as the expected
@@ -549,6 +613,11 @@ public sealed class CalendarService(
             return new ServiceResult<EventModel>.Ok(answer with { Version = ConcurrencyToken.Format(version) });
         }
 
+        if (google is not null)
+        {
+            await GoogleOutbox.RecordAsync(db, google, now, cancellationToken);
+        }
+
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -557,6 +626,9 @@ public sealed class CalendarService(
         {
             return new ServiceResult<EventModel>.Conflict();
         }
+
+        await DueNowAsync(google, now, cancellationToken);
+        answer = answer with { Origin = series.Origin, Send = google is null ? SendState.Sent : SendState.Pending };
 
         // The version of whichever row now holds the series.
         var holder = db.ChangeTracker.Entries<CalendarEvent>().Single(e => e.Entity.Id == answer.Id);
@@ -664,7 +736,12 @@ public sealed class CalendarService(
         if (whole)
         {
             series.Update(title, description, location, schedule, now);
-            series.Repeat(newRule, now);
+            // A provider's rule is rewritten only when it really changes, so that what NEXUS does not write is kept.
+            if (series.Origin != EventOrigin.Google || schedule.FirstDay != before.FirstDay || !Same(rule, newRule))
+            {
+                series.Repeat(newRule, now);
+            }
+
             series.Touch(now);
             (holder, rows) = (series, exceptions);
         }
@@ -833,13 +910,22 @@ public sealed class CalendarService(
         return key == series.OccurrenceKey(day) && expander.Days(rule, series.FirstDay, day, day).Contains(day);
     }
 
-    private static RecurrenceRule RuleOf(CalendarEvent series)
+    private static RecurrenceRule RuleOf(CalendarEvent series) =>
+        ReadRule(series) ?? throw new InvalidOperationException($"The repeat rule of event {series.Id} is not one NEXUS writes.");
+
+    // Null when the rule uses more than NEXUS writes. The day a week starts on changes nothing that NEXUS shows, and
+    // Google often names it.
+    private static RecurrenceRule? ReadRule(CalendarEvent series)
     {
         var zone = series.IsAllDay ? null : TimeZoneInfo.FindSystemTimeZoneById(series.TimeZoneId!);
-        return RecurrenceRule.TryParse(series.RecurrenceRule!, zone, out var rule)
-            ? rule
-            : throw new InvalidOperationException($"The repeat rule of event {series.Id} is not one NEXUS writes.");
+        var text = string.Join(';', series.RecurrenceRule!.Split(';')
+            .Where(part => !part.StartsWith("WKST=", StringComparison.OrdinalIgnoreCase)));
+        return RecurrenceRule.TryParse(text, zone, out var rule) ? rule : null;
     }
+
+    private static bool Same(RecurrenceRule before, RecurrenceRule? after) =>
+        after is not null && before.Frequency == after.Frequency && before.Interval == after.Interval
+        && before.Monthly == after.Monthly && before.Until == after.Until && before.Weekdays.SequenceEqual(after.Weekdays);
 
     private Task<List<CalendarEvent>> ExceptionsAsync(Guid seriesId, CancellationToken cancellationToken)
     {
@@ -847,6 +933,60 @@ public sealed class CalendarService(
         return db.CalendarEvents
             .Where(e => e.OwnerId == ownerId && e.RecurringEventId == seriesId)
             .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>Why a change to a Google calendar is refused.</summary>
+    private sealed record Refusal(string Code, string Detail, bool Forbidden)
+    {
+        public ServiceResult<T> As<T>() => Forbidden
+            ? new ServiceResult<T>.Forbidden(Code, Detail)
+            : new ServiceResult<T>.Conflict(Code, Detail);
+
+        public ServiceResult Plain() => Forbidden
+            ? new ServiceResult.Forbidden(Code, Detail)
+            : new ServiceResult.Conflict(Code, Detail);
+    }
+
+    private static readonly Refusal ReadOnly = new(CalendarRules.ReadOnlyCode, CalendarRules.ReadOnlyMessage, Forbidden: true);
+
+    // A Google calendar's events are changed only when it is chosen, the user allows it, and Google can be reached
+    // as that user.
+    private async Task<(NexusCalendar? Calendar, Refusal? Refusal)> WritableAsync(
+        Guid calendarId, CancellationToken cancellationToken)
+    {
+        var ownerId = currentUser.GetRequiredUserId();
+        var calendar = await db.Calendars.AsNoTracking()
+            .SingleOrDefaultAsync(c => c.OwnerId == ownerId && c.Id == calendarId, cancellationToken);
+        if (calendar is not { IsSelected: true, CanModify: true })
+        {
+            return (null, ReadOnly);
+        }
+
+        var connected = await db.CalendarAccounts.AnyAsync(
+            a => a.OwnerId == ownerId && a.Id == calendar.AccountId && a.Status == CalendarAccountStatus.Connected,
+            cancellationToken);
+        return connected
+            ? (calendar, null)
+            : (null, new Refusal(CalendarRules.ReconnectCode, CalendarRules.ReconnectMessage, Forbidden: false));
+    }
+
+    // A series that NEXUS cannot describe is changed in Google only. It can still be deleted whole.
+    private static Refusal? Uneditable(CalendarEvent series) =>
+        series.RecurrenceRule is null || ReadRule(series) is not null
+            ? null
+            : new Refusal(CalendarRules.SeriesNotEditableCode, CalendarRules.SeriesNotEditableMessage, Forbidden: false);
+
+    // So that the change does not wait for the next time the account was due.
+    private async Task DueNowAsync(NexusCalendar? calendar, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (calendar is null)
+        {
+            return;
+        }
+
+        await db.CalendarAccounts
+            .Where(a => a.OwnerId == calendar.OwnerId && a.Id == calendar.AccountId)
+            .ExecuteUpdateAsync(set => set.SetProperty(a => a.NextSyncUtc, now), cancellationToken);
     }
 
     // A single event or a series. An occurrence's own row is reached through its series.
@@ -864,6 +1004,7 @@ public sealed class CalendarService(
     private async Task<List<CalendarItem>> EventItemsAsync(
         Guid ownerId,
         List<Guid> unchosen,
+        Marks marks,
         DateTimeOffset start,
         DateTimeOffset end,
         DateOnly fromDay,
@@ -914,13 +1055,13 @@ public sealed class CalendarService(
         }
 
         var items = rows.Select(row => row.Event.RecurringEventId is { } seriesId
-            ? ToItem(row.Event, row.Event.Schedule, seriesId, versions[seriesId]) with
+            ? ToItem(row.Event, row.Event.Schedule, seriesId, versions[seriesId], marks) with
             {
                 IsRecurring = true,
                 IsException = true,
                 OccurrenceStart = row.Event.OriginalStartLocal,
             }
-            : ToItem(row.Event, row.Event.Schedule, row.Event.Id, row.Version)).ToList();
+            : ToItem(row.Event, row.Event.Schedule, row.Event.Id, row.Version, marks)).ToList();
 
         var seriesIds = series.Select(row => row.Event.Id).ToList();
         var replaced = (await events
@@ -957,8 +1098,11 @@ public sealed class CalendarService(
                     : occurrence.StartUtc < end && occurrence.EndUtc >= start;
                 if (inRange)
                 {
-                    items.Add(ToItem(row.Event, occurrence, row.Event.Id, row.Version) with
+                    var item = ToItem(row.Event, occurrence, row.Event.Id, row.Version, marks);
+                    items.Add(item with
                     {
+                        // A series NEXUS cannot describe is changed in Google only.
+                        Editable = item.Editable && Uneditable(row.Event) is null,
                         IsRecurring = true,
                         NotExpandable = !expandable,
                         OccurrenceStart = schedule.OccurrenceKey(day),
@@ -975,14 +1119,18 @@ public sealed class CalendarService(
         return items;
     }
 
-    private static CalendarItem ToItem(CalendarEvent row, EventSchedule schedule, Guid id, uint version) =>
+    /// <summary>What an event entry says besides its own content.</summary>
+    private sealed record Marks(HashSet<Guid> Writable, SendStates Sending);
+
+    private static CalendarItem ToItem(CalendarEvent row, EventSchedule schedule, Guid id, uint version, Marks marks) =>
         new(
             CalendarItemKind.Event, id, row.CalendarId, row.Title, schedule.IsAllDay,
             schedule.StartDate, schedule.EndDate, schedule.StartUtc, schedule.EndUtc, schedule.TimeZoneId,
             ConcurrencyToken.Format(version))
         {
             Origin = row.Origin,
-            Editable = row.Origin == EventOrigin.Nexus,
+            Editable = row.Origin == EventOrigin.Nexus || marks.Writable.Contains(row.CalendarId),
+            Send = marks.Sending.Of(row.Id, id).State,
         };
 
     private sealed record EventRow(CalendarEvent Event, uint Version);
@@ -1060,6 +1208,7 @@ public sealed class CalendarService(
             adjustments ?? new HashSet<LocalTimeAdjustment>())
         {
             WebLink = calendarEvent.ExternalWebLink,
+            GuestCount = calendarEvent.GuestCount,
             IsRecurring = calendarEvent.RecurrenceRule is not null,
         };
 

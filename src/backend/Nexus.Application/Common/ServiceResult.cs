@@ -31,7 +31,7 @@ public abstract record ServiceResult
     public sealed record NotFound : ServiceResult;
 
     /// <summary>The change lost a race, for example a task was linked to a project while the project was being deleted.</summary>
-    public sealed record Conflict : ServiceResult;
+    public sealed record Conflict(string? Code = null, string? Detail = null) : ServiceResult;
 
     public sealed record Forbidden(string Code, string Detail) : ServiceResult;
 }

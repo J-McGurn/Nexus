@@ -15,7 +15,11 @@ public sealed record GoogleConnectionStatus(
     GoogleConnectionState State,
     string? AccountLabel,
     DateTimeOffset? LastSyncUtc,
-    string? LastErrorCode);
+    string? LastErrorCode)
+{
+    /// <summary>Changes made here that Google does not hold yet. Disconnecting loses them.</summary>
+    public int UnsentChanges { get; init; }
+}
 
 /// <summary>Where to send the browser, and the state value that binds this connection to it.</summary>
 public sealed record GoogleAuthorisationStart(Uri Url, string State);

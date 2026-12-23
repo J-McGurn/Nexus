@@ -26,10 +26,10 @@ public sealed class GoogleCalendarSelection(NexusDbContext db, ICurrentUser curr
     }
 
     public async Task<ServiceResult<GoogleCalendarModel>> SelectAsync(
-        Guid calendarId, bool? isSelected, string? version, CancellationToken cancellationToken)
+        Guid calendarId, bool? isSelected, bool? canModify, string? version, CancellationToken cancellationToken)
     {
         var errors = new ValidationErrors();
-        if (isSelected is null)
+        if (isSelected is null && canModify is null)
         {
             errors.Add("isSelected", "Say whether the calendar is shown.");
         }
@@ -54,24 +54,38 @@ public sealed class GoogleCalendarSelection(NexusDbContext db, ICurrentUser curr
             return new ServiceResult<GoogleCalendarModel>.Conflict();
         }
 
+        if (canModify == true && !NexusCalendar.RoleAllowsChanges(calendar.AccessRole))
+        {
+            errors.Add("canModify", "You can only read this calendar in Google, so NEXUS cannot change it.");
+            return new ServiceResult<GoogleCalendarModel>.Invalid(errors.ToDictionary());
+        }
+
         ConcurrencyToken.SetExpected(entry, expected);
         var now = time.GetStorableUtcNow();
         var state = await db.ExternalCalendarSyncStates
             .SingleOrDefaultAsync(s => s.OwnerId == ownerId && s.CalendarId == calendarId, cancellationToken);
-        if (calendar.IsSelected != isSelected!.Value)
+        if (canModify is { } allowed)
+        {
+            calendar.Allow(allowed, now);
+        }
+
+        var choosing = isSelected is { } wanted && wanted != calendar.IsSelected;
+        if (choosing)
         {
             // In either direction the next read is a full one: a run that was under way when the calendar was
             // unchosen may have moved the sync token on past events that are no longer mirrored.
             state?.Restart();
-        }
-
-        calendar.Select(isSelected.Value, now);
-        if (!isSelected.Value)
-        {
-            // The mirror goes, and nothing at Google changes.
-            db.CalendarEvents.RemoveRange(await db.CalendarEvents
-                .Where(e => e.OwnerId == ownerId && e.CalendarId == calendarId)
-                .ToListAsync(cancellationToken));
+            calendar.Select(isSelected!.Value, now);
+            if (!isSelected.Value)
+            {
+                // The mirror goes, with what was still to be sent, and nothing at Google changes.
+                db.CalendarSyncOperations.RemoveRange(await db.CalendarSyncOperations
+                    .Where(o => o.OwnerId == ownerId && o.CalendarId == calendarId)
+                    .ToListAsync(cancellationToken));
+                db.CalendarEvents.RemoveRange(await db.CalendarEvents
+                    .Where(e => e.OwnerId == ownerId && e.CalendarId == calendarId)
+                    .ToListAsync(cancellationToken));
+            }
         }
 
         try
@@ -83,7 +97,7 @@ public sealed class GoogleCalendarSelection(NexusDbContext db, ICurrentUser curr
             return new ServiceResult<GoogleCalendarModel>.Conflict();
         }
 
-        if (isSelected.Value)
+        if (choosing && calendar.IsSelected)
         {
             await db.CalendarAccounts
                 .Where(a => a.OwnerId == ownerId && a.Id == calendar.AccountId)
@@ -102,5 +116,8 @@ public sealed class GoogleCalendarSelection(NexusDbContext db, ICurrentUser curr
             state?.Status != SyncStatus.Unavailable,
             state?.LastErrorCode,
             state?.LastSuccessfulSyncUtc,
-            ConcurrencyToken.Format(version));
+            ConcurrencyToken.Format(version))
+        {
+            CanModify = calendar.CanModify,
+        };
 }

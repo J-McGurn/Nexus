@@ -125,7 +125,10 @@ public sealed record EventResponse(
     bool IsException,
     string? OccurrenceStart,
     RecurrenceResponse? Recurrence,
-    string? WebLink)
+    string? WebLink,
+    int GuestCount,
+    string Sync,
+    string? SyncError)
 {
     public const string NonexistentLocalTimeWarning = "nonexistent_local_time";
 
@@ -155,7 +158,10 @@ public sealed record EventResponse(
             model.IsException,
             model.OccurrenceStart?.ToString(LocalTimeFormat, CultureInfo.InvariantCulture),
             model.Rule is { } rule ? RecurrenceResponse.From(rule) : null,
-            model.WebLink);
+            model.WebLink,
+            model.GuestCount,
+            EnumNames<SendState>.Name(model.Send),
+            model.SendError);
 }
 
 public sealed record ResetOccurrenceResponse(string OccurrenceStart, string Title, bool Deleted);
@@ -194,7 +200,8 @@ public sealed record CalendarItemResponse(
     bool IsException,
     string? OccurrenceStart,
     string Origin,
-    bool Editable)
+    bool Editable,
+    string Sync)
 {
     /// <summary>The status of a mirrored series whose rule cannot be expanded.</summary>
     public const string NotExpandableStatus = "series_not_expandable";
@@ -222,7 +229,8 @@ public sealed record CalendarItemResponse(
             item.IsException,
             item.OccurrenceStart?.ToString(EventResponse.LocalTimeFormat, CultureInfo.InvariantCulture),
             EnumNames<EventOrigin>.Name(item.Origin),
-            item.Editable);
+            item.Editable,
+            EnumNames<SendState>.Name(item.Send));
 }
 
 public sealed record CalendarItemsResponse(IReadOnlyList<CalendarItemResponse> Items, bool Truncated)

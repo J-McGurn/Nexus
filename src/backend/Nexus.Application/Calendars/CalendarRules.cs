@@ -19,7 +19,12 @@ public static class CalendarRules
     public const string CalendarHoldsNoEventsMessage = "Events cannot be added to this calendar.";
     public const string ReadOnlyCode = "calendar_read_only";
     public const string ReadOnlyMessage =
-        "NEXUS shows Google events and does not change them. Make this change in Google Calendar.";
+        "This Google calendar is read-only in NEXUS. Make this change in Google Calendar.";
+    public const string ReconnectCode = "google_reauthorisation_required";
+    public const string ReconnectMessage = "Connect Google again before changing its events.";
+    public const string SeriesNotEditableCode = "recurrence_not_editable";
+    public const string SeriesNotEditableMessage =
+        "This recurring event uses a pattern NEXUS cannot edit. Edit it in Google Calendar.";
     public const string InvalidTimeZoneMessage = "The time zone must be an IANA name, such as Europe/London.";
     public const string EndNotAfterStartMessage = "The end must be after the start.";
     public const string ScopeRequiredMessage = "Say which occurrences to change: occurrence, following or series.";

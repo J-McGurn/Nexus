@@ -28,6 +28,10 @@ public sealed class GoogleConnectionService(
     public async Task<GoogleConnectionStatus> GetStatusAsync(CancellationToken cancellationToken)
     {
         var account = await AccountAsync(cancellationToken);
+        var ownerId = currentUser.GetRequiredUserId();
+        var unsent = await db.CalendarSyncOperations.CountAsync(
+            o => o.OwnerId == ownerId && (o.State == SyncOperationState.Pending || o.State == SyncOperationState.Failed),
+            cancellationToken);
         return new GoogleConnectionStatus(
             Configured,
             account?.Status switch
@@ -38,7 +42,10 @@ public sealed class GoogleConnectionService(
             },
             account?.AccountLabel,
             account?.LastSuccessfulSyncUtc,
-            account?.LastErrorCode);
+            account?.LastErrorCode)
+        {
+            UnsentChanges = unsent,
+        };
     }
 
     public async Task<ServiceResult<GoogleAuthorisationStart>> StartAsync(CancellationToken cancellationToken)

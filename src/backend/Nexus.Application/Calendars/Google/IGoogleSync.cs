@@ -11,7 +11,11 @@ public sealed record GoogleCalendarModel(
     bool IsAvailable,
     string? SyncError,
     DateTimeOffset? LastSyncUtc,
-    string Version);
+    string Version)
+{
+    /// <summary>Whether NEXUS may change its events. Never for a calendar the user can only read.</summary>
+    public bool CanModify { get; init; }
+}
 
 /// <summary>Which of the connected account's calendars are shown and synchronised.</summary>
 public interface IGoogleCalendarSelection
@@ -20,10 +24,10 @@ public interface IGoogleCalendarSelection
 
     /// <summary>
     /// Chooses a calendar, or stops showing it, which removes its mirrored events from NEXUS and changes nothing at
-    /// Google. Needs the calendar's current version.
+    /// Google, or says whether NEXUS may change its events. Needs the calendar's current version.
     /// </summary>
     Task<ServiceResult<GoogleCalendarModel>> SelectAsync(
-        Guid calendarId, bool? isSelected, string? version, CancellationToken cancellationToken);
+        Guid calendarId, bool? isSelected, bool? canModify, string? version, CancellationToken cancellationToken);
 }
 
 public enum SyncOutcome

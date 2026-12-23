@@ -8,7 +8,8 @@ using Nexus.Infrastructure.Calendars.Google;
 
 namespace Nexus.Api.Tests.Support;
 
-internal sealed record GoogleStatusDto(bool Configured, string State, string? AccountLabel, DateTimeOffset? LastSyncUtc, string? LastError);
+internal sealed record GoogleStatusDto(
+    bool Configured, string State, string? AccountLabel, DateTimeOffset? LastSyncUtc, string? LastError, int UnsentChanges);
 
 internal sealed record AuthorisationDto(string AuthorisationUrl);
 
@@ -20,7 +21,12 @@ internal sealed record GoogleCalendarDto(
     bool IsAvailable,
     string? SyncError,
     DateTimeOffset? LastSyncUtc,
-    string Version);
+    string Version,
+    bool CanModify);
+
+internal sealed record NoticeDto(Guid Id, string Kind, string? Subject, DateTimeOffset CreatedUtc);
+
+internal sealed record NoticeListDto(List<NoticeDto> Notices);
 
 internal sealed record GoogleCalendarListDto(List<GoogleCalendarDto> Calendars);
 
@@ -76,6 +82,17 @@ internal static class GoogleRequests
                 $"{GooglePath}/calendars/{calendar.CalendarId}", new { isSelected = selected, version = calendar.Version }))
             .ReadAsync<GoogleCalendarDto>();
     }
+
+    public static async Task<GoogleCalendarDto> AllowChangesAsync(this TestClient client, string name, bool allowed)
+    {
+        var calendar = (await client.GoogleCalendarsAsync()).Single(c => c.Name == name);
+        return await (await client.PutAsync(
+                $"{GooglePath}/calendars/{calendar.CalendarId}", new { canModify = allowed, version = calendar.Version }))
+            .ReadAsync<GoogleCalendarDto>();
+    }
+
+    public static async Task<List<NoticeDto>> NoticesAsync(this TestClient client) =>
+        (await (await client.GetAsync("/api/v1/calendar/notices")).ReadAsync<NoticeListDto>()).Notices;
 
     /// <summary>One run of the sync for this user, in a scope of its own, as the background worker makes it.</summary>
     public static async Task<SyncOutcome> SyncAsync(this NexusApiFactory factory, Guid ownerId)

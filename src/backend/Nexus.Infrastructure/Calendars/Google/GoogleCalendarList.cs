@@ -68,6 +68,11 @@ internal static class GoogleCalendarList
 
             state.Restart();
             state.Failed(SyncStatus.Unavailable, "calendar_unavailable", now);
+            db.CalendarSyncNotices.Add(CalendarSyncNotice.About(
+                ownerId, SyncNoticeKind.CalendarUnavailable, gone.Id, gone.Name, now));
+            db.CalendarSyncOperations.RemoveRange(await db.CalendarSyncOperations
+                .Where(o => o.OwnerId == ownerId && o.CalendarId == gone.Id)
+                .ToListAsync(cancellationToken));
             db.CalendarEvents.RemoveRange(await db.CalendarEvents
                 .Where(e => e.OwnerId == ownerId && e.CalendarId == gone.Id)
                 .ToListAsync(cancellationToken));

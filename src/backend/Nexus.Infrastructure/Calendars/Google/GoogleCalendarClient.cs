@@ -1,6 +1,9 @@
 using System.Net;
+using System.Globalization;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
 using Nexus.Application.Calendars.Google;
 
@@ -139,14 +142,176 @@ public sealed class GoogleCalendarClient(HttpClient http, IOptions<GoogleOptions
             cancellationToken);
 
         return new GoogleEventsPage(
-            [.. (list.Items ?? []).Where(item => item.Id is not null).Select(item => new GoogleEvent(
-                item.Id!, item.Status ?? "confirmed", item.Summary, item.Description, item.Location,
-                item.Start, item.End, item.Recurrence ?? [], item.RecurringEventId, item.OriginalStartTime,
-                item.Etag, item.Updated, item.HtmlLink))],
+            [.. (list.Items ?? []).Where(item => item.Id is not null).Select(Event)],
             list.TimeZone,
             list.NextPageToken,
             list.NextSyncToken);
     }
+
+    public async Task<GoogleEvent?> GetEventAsync(
+        string accessToken, string calendarId, string eventId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Event(await GetAsync<EventDto>(accessToken, EventAddress(calendarId, eventId), cancellationToken));
+        }
+        catch (GoogleApiException exception)
+            when (exception.Failure is GoogleFailure.NotFound or GoogleFailure.SyncTokenExpired)
+        {
+            // 404, or 410 for one that is gone.
+            return null;
+        }
+    }
+
+    public async Task<GoogleEvent?> FindInstanceAsync(
+        string accessToken,
+        string calendarId,
+        string seriesId,
+        GoogleEventTime originalStart,
+        CancellationToken cancellationToken)
+    {
+        var start = originalStart.Date is { } date
+            ? date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : originalStart.DateTime!.Value.ToString("yyyy-MM-dd'T'HH:mm:ssK", CultureInfo.InvariantCulture);
+        try
+        {
+            var list = await GetAsync<EventListDto>(
+                accessToken,
+                EventAddress(calendarId, seriesId) + "/instances" + Query(("originalStart", start), ("showDeleted", "true")),
+                cancellationToken);
+            return list.Items?.Where(item => item.Id is not null).Select(Event).FirstOrDefault();
+        }
+        catch (GoogleApiException exception)
+            when (exception.Failure is GoogleFailure.NotFound or GoogleFailure.SyncTokenExpired)
+        {
+            return null;
+        }
+    }
+
+    public Task<GoogleEvent> InsertEventAsync(
+        string accessToken, string calendarId, GoogleEventWrite write, CancellationToken cancellationToken) =>
+        WriteAsync(
+            HttpMethod.Post, accessToken, $"{Api}/calendars/{Uri.EscapeDataString(calendarId)}/events", write, null,
+            cancellationToken);
+
+    public Task<GoogleEvent> PatchEventAsync(
+        string accessToken,
+        string calendarId,
+        string eventId,
+        GoogleEventWrite write,
+        string? etag,
+        CancellationToken cancellationToken) =>
+        WriteAsync(HttpMethod.Patch, accessToken, EventAddress(calendarId, eventId), write, etag, cancellationToken);
+
+    public async Task DeleteEventAsync(
+        string accessToken, string calendarId, string eventId, string? etag, CancellationToken cancellationToken)
+    {
+        using var request = Authorised(
+            HttpMethod.Delete, EventAddress(calendarId, eventId) + Query(("sendUpdates", "none")), accessToken, etag);
+        using var response = await SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await FailedAsync(response, cancellationToken);
+        }
+    }
+
+    private async Task<GoogleEvent> WriteAsync(
+        HttpMethod method,
+        string accessToken,
+        string address,
+        GoogleEventWrite write,
+        string? etag,
+        CancellationToken cancellationToken)
+    {
+        // Google sends no invitation and no notice of a change that NEXUS makes.
+        using var request = Authorised(method, address + Query(("sendUpdates", "none")), accessToken, etag);
+        request.Content = new StringContent(Body(write).ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await FailedAsync(response, cancellationToken);
+        }
+
+        return Event(await ReadAsync<EventDto>(response, cancellationToken));
+    }
+
+    private static JsonObject Body(GoogleEventWrite write)
+    {
+        var body = new JsonObject();
+        if (write.Id is not null)
+        {
+            body["id"] = write.Id;
+        }
+
+        if (write.Status is not null)
+        {
+            body["status"] = write.Status;
+        }
+
+        if (write.Summary is not null)
+        {
+            body["summary"] = write.Summary;
+        }
+
+        if (write.Description is not null)
+        {
+            body["description"] = write.Description;
+        }
+
+        if (write.Location is not null)
+        {
+            body["location"] = write.Location;
+        }
+
+        if (write.Start is not null)
+        {
+            body["start"] = Time(write.Start);
+        }
+
+        if (write.End is not null)
+        {
+            body["end"] = Time(write.End);
+        }
+
+        if (write.Recurrence is not null)
+        {
+            body["recurrence"] = new JsonArray([.. write.Recurrence.Select(line => JsonValue.Create(line))]);
+        }
+
+        return body;
+
+        // The form that is not used is sent as null, so that a patch from timed to all-day, or back, clears it.
+        static JsonObject Time(GoogleEventTime time) => new()
+        {
+            ["date"] = time.Date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["dateTime"] = time.DateTime?.ToString("yyyy-MM-dd'T'HH:mm:ssK", CultureInfo.InvariantCulture),
+            ["timeZone"] = time.TimeZone,
+        };
+    }
+
+    private static string EventAddress(string calendarId, string eventId) =>
+        $"{Api}/calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}";
+
+    private static HttpRequestMessage Authorised(HttpMethod method, string address, string accessToken, string? etag)
+    {
+        var request = new HttpRequestMessage(method, address);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        if (etag is not null)
+        {
+            request.Headers.TryAddWithoutValidation("If-Match", etag);
+        }
+
+        return request;
+    }
+
+    private static GoogleEvent Event(EventDto item) =>
+        new(
+            item.Id!, item.Status ?? "confirmed", item.Summary, item.Description, item.Location,
+            item.Start, item.End, item.Recurrence ?? [], item.RecurringEventId, item.OriginalStartTime,
+            item.Etag, item.Updated, item.HtmlLink)
+        {
+            GuestCount = item.Attendees?.Count(guest => guest.Self != true && guest.Resource != true) ?? 0,
+        };
 
     private async Task<JsonDocument> TokenAsync((string Name, string Value)[] form, CancellationToken cancellationToken)
     {
@@ -181,20 +346,18 @@ public sealed class GoogleCalendarClient(HttpClient http, IOptions<GoogleOptions
 
     private async Task<T> GetAsync<T>(string accessToken, string address, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, address);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using var request = Authorised(HttpMethod.Get, address, accessToken, etag: null);
         using var response = await SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            // A 403 is a limit or a refusal, told apart by its reason.
-            var limited = response.StatusCode == HttpStatusCode.Forbidden
-                && (await response.Content.ReadAsStringAsync(cancellationToken)) is var text
-                && (text.Contains("rateLimitExceeded", StringComparison.OrdinalIgnoreCase)
-                    || text.Contains("quotaExceeded", StringComparison.Ordinal)
-                    || text.Contains("usageLimits", StringComparison.Ordinal));
-            throw new GoogleApiException(limited ? GoogleFailure.RateLimited : Failure(response.StatusCode));
+            throw await FailedAsync(response, cancellationToken);
         }
 
+        return await ReadAsync<T>(response, cancellationToken);
+    }
+
+    private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
         try
         {
             return await JsonSerializer.DeserializeAsync<T>(
@@ -205,6 +368,18 @@ public sealed class GoogleCalendarClient(HttpClient http, IOptions<GoogleOptions
         {
             throw new GoogleApiException(GoogleFailure.Unavailable, exception);
         }
+    }
+
+    private static async Task<GoogleApiException> FailedAsync(
+        HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        // A 403 is a limit or a refusal, told apart by its reason.
+        var limited = response.StatusCode == HttpStatusCode.Forbidden
+            && (await response.Content.ReadAsStringAsync(cancellationToken)) is var text
+            && (text.Contains("rateLimitExceeded", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("quotaExceeded", StringComparison.Ordinal)
+                || text.Contains("usageLimits", StringComparison.Ordinal));
+        return new GoogleApiException(limited ? GoogleFailure.RateLimited : Failure(response.StatusCode));
     }
 
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -230,6 +405,8 @@ public sealed class GoogleCalendarClient(HttpClient http, IOptions<GoogleOptions
         HttpStatusCode.Forbidden => GoogleFailure.Forbidden,
         HttpStatusCode.NotFound => GoogleFailure.NotFound,
         HttpStatusCode.Gone => GoogleFailure.SyncTokenExpired,
+        HttpStatusCode.Conflict => GoogleFailure.Duplicate,
+        HttpStatusCode.PreconditionFailed => GoogleFailure.Changed,
         HttpStatusCode.TooManyRequests => GoogleFailure.RateLimited,
         >= HttpStatusCode.InternalServerError => GoogleFailure.Unavailable,
         _ => GoogleFailure.Rejected,
@@ -266,5 +443,9 @@ public sealed class GoogleCalendarClient(HttpClient http, IOptions<GoogleOptions
         GoogleEventTime? OriginalStartTime,
         string? Etag,
         DateTimeOffset? Updated,
-        string? HtmlLink);
+        string? HtmlLink,
+        List<AttendeeDto>? Attendees);
+
+    // Who a guest is, is deliberately not read.
+    private sealed record AttendeeDto(bool? Self, bool? Resource);
 }

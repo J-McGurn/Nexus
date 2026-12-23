@@ -67,7 +67,8 @@ public sealed class GoogleSyncTests : IAsyncDisposable
 
         var items = (await client.ItemsAsync(March, April)).Items.Where(i => i.Origin == "google").ToList();
         Assert.Equal(["(No title)", "Dentist"], items.Select(i => i.Title).Order(StringComparer.Ordinal));
-        Assert.All(items, i => Assert.False(i.Editable));
+        // A writer may change these, so NEXUS offers to.
+        Assert.All(items, i => Assert.True(i.Editable));
         Assert.All(EventRequests(), url => Assert.Contains("work%40example.test", url));
         var dentist = await (await client.GetAsync($"{EventsPath}/{items.Single(i => i.Title == "Dentist").Id}")).ReadAsync<EventDto>();
         Assert.Equal(("google", "Bring the form\nRoom 2 & 3", "Clinic"), (dentist.Origin, dentist.Description, dentist.Location));
@@ -215,7 +216,7 @@ public sealed class GoogleSyncTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_google_event_cannot_be_created_changed_moved_or_deleted_here()
+    public async Task A_calendar_that_may_not_be_changed_refuses_every_change()
     {
         _google.Put(FakeGoogle.Primary, Timed("a", "Theirs", "2027-03-02"));
         var series = Timed("s", "Repeats", "2027-03-03");
@@ -223,6 +224,7 @@ public sealed class GoogleSyncTests : IAsyncDisposable
         _google.Put(FakeGoogle.Primary, series);
         var (client, id) = await ConnectedAsync(FakeGoogle.Primary);
         await _factory.SyncAsync(id);
+        await client.AllowChangesAsync(FakeGoogle.Primary, false);
         _google.Requests.Clear();
         var items = (await client.ItemsAsync(March, April)).Items;
         Assert.Equal(3, items.Count);
@@ -237,7 +239,8 @@ public sealed class GoogleSyncTests : IAsyncDisposable
         {
             responses.Add(await client.PutAsync($"{EventsPath}/{item.Id}", new { change.calendarId, change.title, change.startLocal, change.endLocal, change.timeZoneId, version = item.Version }));
             responses.Add(await client.PostAsync($"{EventsPath}/{item.Id}/reschedule", new { change.startLocal, change.endLocal, change.timeZoneId, version = item.Version }));
-            responses.Add(await client.DeleteAsync($"{EventsPath}/{item.Id}?version={item.Version}"));
+            var scope = item.IsRecurring ? "&scope=series" : string.Empty;
+            responses.Add(await client.DeleteAsync($"{EventsPath}/{item.Id}?version={item.Version}{scope}"));
         }
 
         foreach (var response in responses)

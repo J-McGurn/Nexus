@@ -86,6 +86,9 @@ public sealed class CalendarEvent : IOwnedByUser
     /// <summary>The lines of a provider's repeat rule besides the <c>RRULE</c>: excluded and added dates.</summary>
     public string? RecurrenceExtra { get; private set; }
 
+    /// <summary>How many guests the provider says the event has. Who they are is not kept.</summary>
+    public int GuestCount { get; private set; }
+
     public EventSchedule Schedule =>
         EventSchedule.Stored(IsAllDay, StartDate, EndDate, StartLocal, EndLocal, TimeZoneId, StartUtc, EndUtc);
 
@@ -157,6 +160,7 @@ public sealed class CalendarEvent : IOwnedByUser
         string? etag,
         DateTimeOffset? externalUpdatedUtc,
         string? webLink,
+        int guestCount,
         DateTimeOffset now)
     {
         if (Origin != EventOrigin.Google)
@@ -176,7 +180,27 @@ public sealed class CalendarEvent : IOwnedByUser
         ExternalEtag = etag;
         ExternalUpdatedUtc = externalUpdatedUtc;
         ExternalWebLink = webLink;
+        GuestCount = Math.Max(guestCount, 0);
         UpdatedUtc = now;
+    }
+
+    /// <summary>
+    /// Makes a row that NEXUS creates in a provider's calendar a mirrored one, under the identifier NEXUS chooses for
+    /// it, or gives a mirrored row the identifier it now has there.
+    /// </summary>
+    public void Identify(string externalId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(externalId);
+        Origin = EventOrigin.Google;
+        ExternalEventId = externalId;
+    }
+
+    /// <summary>Records the version the provider holds after a write.</summary>
+    public void Acknowledge(string? etag, DateTimeOffset? externalUpdatedUtc, string? webLink)
+    {
+        ExternalEtag = etag;
+        ExternalUpdatedUtc = externalUpdatedUtc;
+        ExternalWebLink = webLink ?? ExternalWebLink;
     }
 
     /// <summary>Makes a mirrored row the replacement of one occurrence of a mirrored series.</summary>

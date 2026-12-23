@@ -3,6 +3,7 @@ using Nexus.Api.RateLimiting;
 using Nexus.Api.Security;
 using Nexus.Application.Calendars.Google;
 using Nexus.Application.Common;
+using Nexus.Domain.Calendars;
 
 namespace Nexus.Api.Calendars;
 
@@ -10,18 +11,26 @@ namespace Nexus.Api.Calendars;
 public sealed record CompleteGoogleAuthorisationRequest(string? Code, string? State);
 
 public sealed record GoogleStatusResponse(
-    bool Configured, string State, string? AccountLabel, DateTimeOffset? LastSyncUtc, string? LastError)
+    bool Configured, string State, string? AccountLabel, DateTimeOffset? LastSyncUtc, string? LastError, int UnsentChanges)
 {
     public static GoogleStatusResponse From(GoogleConnectionStatus status) =>
         new(status.Configured, EnumNames<GoogleConnectionState>.Name(status.State), status.AccountLabel,
-            status.LastSyncUtc, status.LastErrorCode);
+            status.LastSyncUtc, status.LastErrorCode, status.UnsentChanges);
 }
 
 public sealed record GoogleAuthorisationResponse(string AuthorisationUrl);
 
 public sealed record DisconnectGoogleRequest(bool? Confirm);
 
-public sealed record SelectGoogleCalendarRequest(bool? IsSelected, string? Version);
+public sealed record SelectGoogleCalendarRequest(bool? IsSelected, bool? CanModify, string? Version);
+
+public sealed record NoticeResponse(Guid Id, string Kind, string? Subject, DateTimeOffset CreatedUtc)
+{
+    public static NoticeResponse From(CalendarNotice notice) =>
+        new(notice.Id, EnumNames<SyncNoticeKind>.Name(notice.Kind), notice.Subject, notice.CreatedUtc);
+}
+
+public sealed record NoticeListResponse(IReadOnlyList<NoticeResponse> Notices);
 
 public sealed record GoogleCalendarResponse(
     Guid CalendarId,
@@ -31,11 +40,12 @@ public sealed record GoogleCalendarResponse(
     bool IsAvailable,
     string? SyncError,
     DateTimeOffset? LastSyncUtc,
-    string Version)
+    string Version,
+    bool CanModify)
 {
     public static GoogleCalendarResponse From(GoogleCalendarModel model) =>
         new(model.CalendarId, model.Name, model.AccessRole, model.IsSelected, model.IsAvailable, model.SyncError,
-            model.LastSyncUtc, model.Version);
+            model.LastSyncUtc, model.Version, model.CanModify);
 }
 
 public sealed record GoogleCalendarListResponse(IReadOnlyList<GoogleCalendarResponse> Calendars);
@@ -108,7 +118,58 @@ public static class GoogleEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        var notices = api.MapGroup("/calendar")
+            .RequireAuthorization()
+            .AddEndpointFilter<NoStoreEndpointFilter>();
+
+        notices.MapGet("notices", ListNoticesAsync)
+            .WithName("ListCalendarNotices")
+            .WithSummary("What the sync did that has not been dismissed, newest first.")
+            .Produces<NoticeListResponse>();
+
+        notices.MapPost("notices/{id:guid}/dismiss", DismissNoticeAsync)
+            .WithName("DismissCalendarNotice")
+            .WithSummary("Dismisses a notice.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        notices.MapPost("events/{id:guid}/retry", RetryAsync)
+            .WithName("RetryCalendarEvent")
+            .WithSummary("Sends again the changes to an event that Google refused.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        notices.MapPost("events/{id:guid}/discard", DiscardAsync)
+            .WithName("DiscardCalendarEventChanges")
+            .WithSummary("Gives up the changes to an event that Google does not hold, and reads it from Google again.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         return api;
+    }
+
+    private static async Task<IResult> ListNoticesAsync(ICalendarOutbox outbox, CancellationToken cancellationToken) =>
+        TypedResults.Ok(new NoticeListResponse(
+            [.. (await outbox.ListNoticesAsync(cancellationToken)).Select(NoticeResponse.From)]));
+
+    private static async Task<IResult> DismissNoticeAsync(
+        Guid id, ICalendarOutbox outbox, CancellationToken cancellationToken) =>
+        (await outbox.DismissNoticeAsync(id, cancellationToken)).ToNoContent();
+
+    private static async Task<IResult> RetryAsync(
+        Guid id, ICalendarOutbox outbox, CalendarSyncSignal signal, CancellationToken cancellationToken)
+    {
+        var result = await outbox.RetryAsync(id, cancellationToken);
+        signal.Wake();
+        return result.ToNoContent();
+    }
+
+    private static async Task<IResult> DiscardAsync(
+        Guid id, ICalendarOutbox outbox, CalendarSyncSignal signal, CancellationToken cancellationToken)
+    {
+        var result = await outbox.DiscardAsync(id, cancellationToken);
+        signal.Wake();
+        return result.ToNoContent();
     }
 
     private static async Task<IResult> SyncNowAsync(
@@ -150,7 +211,8 @@ public static class GoogleEndpoints
         CalendarSyncSignal signal,
         CancellationToken cancellationToken)
     {
-        var result = await selection.SelectAsync(calendarId, request.IsSelected, request.Version, cancellationToken);
+        var result = await selection.SelectAsync(
+            calendarId, request.IsSelected, request.CanModify, request.Version, cancellationToken);
         if (result is ServiceResult<GoogleCalendarModel>.Ok { Value.IsSelected: true })
         {
             signal.Wake();
