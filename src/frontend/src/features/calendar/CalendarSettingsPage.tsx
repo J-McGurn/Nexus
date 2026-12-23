@@ -9,6 +9,7 @@ import { LoadingState } from '../../shared/ui/LoadingState';
 import { SelectField } from '../../shared/ui/SelectField';
 import { getPreferences, saveTimeZone, type CalendarPreferences } from './api';
 import { browserZone, zoneNames } from './dates';
+import { GoogleSettings } from './GoogleSettings';
 import './Calendar.css';
 
 export function CalendarSettingsPage() {
@@ -34,6 +35,7 @@ export function CalendarSettingsPage() {
       {preferences.state.kind === 'success' && (
         <TimeZoneForm saved={preferences.state.value} />
       )}
+      <GoogleSettings />
     </>
   );
 }

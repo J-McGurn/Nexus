@@ -51,6 +51,8 @@ import {
 } from './dates';
 import { moveEntry, resizeEntry, type Change, type Outcome } from './dragModel';
 import { entryKey, timeRange } from './entryText';
+import { getGoogleStatus } from './googleApi';
+import { readOnlyText } from './googleText';
 import { EventDetailsDialog } from './EventDetailsDialog';
 import { newValues, type EditorTarget } from './editorValues';
 import { EventEditorDialog } from './EventEditorDialog';
@@ -171,7 +173,8 @@ function Workspace({
 }) {
   const [params, setParams] = useSearchParams();
   const [memory] = useState(() => loadMemory(userId));
-  const now = localParts(new Date(useNow()), zone);
+  const moment = useNow();
+  const now = localParts(new Date(moment), zone);
   const narrow = useMediaQuery('(max-width: 47.9375rem)');
 
   const requestedView = params.get('view') as View;
@@ -199,6 +202,29 @@ function Workspace({
   // While another period loads, what was there stays on screen.
   const data =
     items.state.kind === 'success' ? items.state.value : items.lastValue;
+
+  // Where there is no Google connection, or its state cannot be read, the calendar is as it would be without one.
+  const google = useApiResource('google-status', getGoogleStatus);
+  const googleStatus =
+    google.state.kind === 'success' ? google.state.value : google.lastValue;
+  const connected = googleStatus?.state === 'connected';
+  const { refresh: refreshItems } = items;
+  const { refresh: refreshGoogle } = google;
+
+  // Events arrive from Google while the page is open: they are asked for again now and then.
+  useEffect(() => {
+    if (!connected) return;
+    const refresh = () => {
+      refreshItems();
+      refreshGoogle();
+    };
+    const timer = window.setInterval(refresh, 120_000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [connected, refreshItems, refreshGoogle]);
 
   const [message, setMessage] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
@@ -333,6 +359,10 @@ function Workspace({
   }
 
   function perform(outcome: Outcome, original: CalendarItem) {
+    if (!original.editable) {
+      refuse(readOnlyText(calendars.get(original.calendarId)!.name));
+      return;
+    }
     if (!outcome) return;
     if ('refused' in outcome) {
       refuse(outcome.refused);
@@ -388,6 +418,10 @@ function Workspace({
     // Also stops the browser's own use of Alt with the left and right arrows while an entry has focus.
     event.preventDefault();
     event.stopPropagation();
+    if (!item.editable) {
+      refuse(readOnlyText(calendars.get(item.calendarId)!.name));
+      return;
+    }
     const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
     const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
     focusRequest.current = { selector: `[data-entry="${entryKey(item)}"]` };
@@ -459,6 +493,11 @@ function Workspace({
   }
 
   function onDragMove(event: DragMoveEvent) {
+    const source = event.active.data.current as DragData | undefined;
+    if (source && !source.item.editable) {
+      setDragLabel(readOnlyText(calendars.get(source.item.calendarId)!.name));
+      return;
+    }
     const outcome = outcomeOfDrag(event);
     setDragLabel(
       !outcome
@@ -533,6 +572,8 @@ function Workspace({
         id="calendar-sidebar"
         open={sidebarToggled}
         calendars={display.calendars}
+        google={googleStatus}
+        now={moment}
         showArchived={showArchived}
         onCreate={() => create(now.date)}
         onVisible={(id, isVisible) => {

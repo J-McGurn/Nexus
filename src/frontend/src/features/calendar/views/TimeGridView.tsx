@@ -15,6 +15,7 @@ import {
   weekdayName,
   type LocalTime,
 } from '../dates';
+import { entryKey } from '../entryText';
 import { layoutRow } from '../month';
 import {
   minimumShownMinutes,
@@ -121,7 +122,7 @@ export function TimeGridView(props: TimeGridViewProps) {
                 {cell.lanes.map((placed, lane) =>
                   placed ? (
                     <CalendarEntry
-                      key={`${placed.item.kind}:${placed.item.id}`}
+                      key={entryKey(placed.item)}
                       item={placed.item}
                       calendar={props.calendars.get(placed.item.calendarId)!}
                       date={cell.date}
@@ -191,7 +192,7 @@ export function TimeGridView(props: TimeGridViewProps) {
                       segment.start < slot + snapMinutes,
                   ).map((segment) => (
                     <CalendarEntry
-                      key={`${segment.item.kind}:${segment.item.id}`}
+                      key={entryKey(segment.item)}
                       item={segment.item}
                       calendar={props.calendars.get(segment.item.calendarId)!}
                       date={date}

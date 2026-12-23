@@ -338,3 +338,36 @@ for (const theme of ['light', 'dark'] as Theme[]) {
     expect(await accessibilityViolations(page), 'settings').toEqual([]);
   });
 }
+
+test('shows a Google event as read only and says so when it is dragged', async ({
+  page,
+}) => {
+  const calendar = await stubCalendar(page);
+  const [work] = calendar.connectGoogle(me, 'Work');
+  work!.isSelected = true;
+  const event = calendar.addEvent(me, {
+    title: 'Supplier call',
+    calendarId: work!.id,
+    startLocal: '2026-12-23T11:00',
+    endLocal: '2026-12-23T12:00',
+    origin: 'google',
+  });
+  await page.goto('/calendar?view=week&date=2026-12-23');
+
+  await expect(
+    page.getByRole('heading', { name: 'Google (read only)' }),
+  ).toBeVisible();
+  await expect(page.locator('.cal-resize')).toHaveCount(0);
+  const start = await centre(entry(page, 'Supplier call'));
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x, start.y + 48, { steps: 8 });
+  await expect(page.locator('.cal-drag-label')).toContainText(
+    'Google calendar “Work” is read-only in NEXUS.',
+  );
+  await page.mouse.up();
+
+  await expect(page.getByRole('alert')).toContainText('read-only in NEXUS');
+  expect(event.startLocal).toBe('2026-12-23T11:00');
+  expect(await accessibilityViolations(page)).toEqual([]);
+});

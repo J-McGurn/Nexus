@@ -22,6 +22,8 @@ const base: CalendarItem = {
   isRecurring: false,
   isException: false,
   occurrenceStart: null,
+  origin: 'nexus',
+  editable: true,
 };
 
 const timed: CalendarItem = {

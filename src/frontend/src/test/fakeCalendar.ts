@@ -14,12 +14,13 @@ import { jsonResponse } from './responses';
 export interface FakeCalendarRecord {
   id: string;
   ownerId: string;
-  kind: 'personal' | 'tasks' | 'projects';
+  kind: 'personal' | 'tasks' | 'projects' | 'google';
   name: string;
   colourKey: string;
   isVisible: boolean;
   sortOrder: number;
   version: string;
+  isSelected: boolean;
 }
 
 export interface FakeEvent {
@@ -38,6 +39,18 @@ export interface FakeEvent {
   /** The rule of a series. */
   recurrence: Recurrence | null;
   version: string;
+  /** Set for an event mirrored from Google, which cannot be changed. */
+  origin?: 'google';
+  webLink?: string | null;
+}
+
+/** The connection to Google as the fake API answers it. It is not set up unless a test says so. */
+export interface FakeGoogle {
+  configured: boolean;
+  state: 'none' | 'connected' | 'needsReconnection';
+  accountLabel: string | null;
+  lastSyncUtc: string | null;
+  lastError: string | null;
 }
 
 /** An occurrence of a series that was changed or deleted on its own. */
@@ -84,6 +97,15 @@ export class FakeCalendar {
   calendars: FakeCalendarRecord[] = [];
   events: FakeEvent[] = [];
   exceptions: FakeException[] = [];
+  google: FakeGoogle = {
+    configured: false,
+    state: 'none',
+    accountLabel: null,
+    lastSyncUtc: null,
+    lastError: null,
+  };
+  /** The requests to the Google routes, as their method, path and body. */
+  googleRequests: string[] = [];
   private sequence = 0;
   private readonly modules: FakeModules;
 
@@ -122,10 +144,107 @@ export class FakeCalendar {
           isVisible: true,
           sortOrder,
           version: this.nextVersion(),
+          isSelected: true,
         }),
       );
     }
     return mine();
+  }
+
+  /** As if a Google account with these calendars had been connected. */
+  connectGoogle(ownerId: string, ...names: string[]): FakeCalendarRecord[] {
+    this.calendarsOf(ownerId);
+    this.google = {
+      configured: true,
+      state: 'connected',
+      accountLabel: 'owner@example.test',
+      lastSyncUtc: new Date(Date.now() - 5 * 60_000).toISOString(),
+      lastError: null,
+    };
+    return names.map((name, index) => {
+      const calendar: FakeCalendarRecord = {
+        id: this.nextId(),
+        ownerId,
+        kind: 'google',
+        name,
+        colourKey: 'rose',
+        isVisible: true,
+        sortOrder: 3 + index,
+        version: this.nextVersion(),
+        isSelected: false,
+      };
+      this.calendars.push(calendar);
+      return calendar;
+    });
+  }
+
+  private handleGoogle(
+    owner: string,
+    method: string,
+    route: string,
+    body: Record<string, unknown>,
+  ): Response {
+    this.googleRequests.push(
+      `${method} ${route} ${Object.keys(body).length ? JSON.stringify(body) : ''}`.trim(),
+    );
+    const mirrored = this.calendarsOf(owner).filter(
+      (calendar) => calendar.kind === 'google',
+    );
+    const listed = (calendar: FakeCalendarRecord) => ({
+      calendarId: calendar.id,
+      name: calendar.name,
+      accessRole: 'owner',
+      isSelected: calendar.isSelected,
+      isAvailable: true,
+      syncError: null,
+      lastSyncUtc: null,
+      version: calendar.version,
+    });
+    if (route === '') return jsonResponse(this.google);
+    if (route === 'authorisations') {
+      return jsonResponse({
+        authorisationUrl:
+          'https://accounts.google.com/o/oauth2/v2/auth?state=fake-state',
+      });
+    }
+    if (route === 'authorisations/complete') {
+      if (body.state !== 'fake-state') {
+        return invalid(
+          'authorisation',
+          'Google could not be connected. Start again from Calendar settings.',
+        );
+      }
+      this.connectGoogle(owner, 'owner@example.test');
+      return jsonResponse(this.google);
+    }
+    if (route === 'calendars') {
+      return jsonResponse({ calendars: mirrored.map(listed) });
+    }
+    if (route.startsWith('calendars/')) {
+      const calendar = mirrored.find(
+        (candidate) => route === `calendars/${candidate.id}`,
+      );
+      if (!calendar) return notFound();
+      if (body.version !== calendar.version) return conflict();
+      calendar.isSelected = body.isSelected === true;
+      calendar.version = this.nextVersion();
+      return jsonResponse(listed(calendar));
+    }
+    if (route === 'sync') return jsonResponse(this.google, { status: 202 });
+    if (route === 'disconnect') {
+      this.calendars = this.calendars.filter(
+        (calendar) => calendar.kind !== 'google',
+      );
+      this.events = this.events.filter((event) => event.origin !== 'google');
+      this.google = {
+        ...this.google,
+        state: 'none',
+        accountLabel: null,
+        lastSyncUtc: null,
+      };
+      return jsonResponse(this.google);
+    }
+    return notFound();
   }
 
   addEvent(
@@ -183,6 +302,14 @@ export class FakeCalendar {
         version: this.nextVersion(),
       });
       return jsonResponse(this.response(calendar));
+    }
+    if (resource === 'google') {
+      return this.handleGoogle(
+        owner,
+        method,
+        url.pathname.split('/').slice(5).join('/'),
+        body,
+      );
     }
     if (resource === 'items') return this.items(owner, url, zone);
     if (resource !== 'events') return notFound();
@@ -490,7 +617,8 @@ export class FakeCalendar {
         ? null
         : instant(shown.startLocal!, shown.timeZoneId!),
       endUtc: shown.allDay ? null : instant(shown.endLocal!, shown.timeZoneId!),
-      origin: 'nexus',
+      origin: shown.origin ?? 'nexus',
+      webLink: shown.webLink ?? null,
       createdUtc: '2026-12-01T00:00:00Z',
       updatedUtc: '2026-12-01T00:00:00Z',
       warnings: [],
@@ -559,6 +687,8 @@ export class FakeCalendar {
       isRecurring: false,
       isException: false,
       occurrenceStart: null as string | null,
+      origin: 'nexus',
+      editable: true,
     };
 
     const events = this.occurrences(owner, addDays(toDay, 1))
@@ -584,6 +714,8 @@ export class FakeCalendar {
         isRecurring: event.isRecurring,
         isException: event.isException,
         occurrenceStart: event.occurrenceStart,
+        origin: event.origin,
+        editable: event.origin !== 'google',
       }));
     const tasks = this.modules.tasks
       .filter(

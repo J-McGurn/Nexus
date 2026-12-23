@@ -60,7 +60,7 @@ export function CalendarEntry({
   } = useDraggable({
     id: `resize:${key}:${date}`,
     data: { item, date, mode: 'resize' } satisfies DragData,
-    disabled: !resize,
+    disabled: !resize || !item.editable,
   });
   const classes = [
     'cal-entry',
@@ -91,13 +91,15 @@ export function CalendarEntry({
       >
         {item.kind === 'task' && <Icon name="check" />}
         {item.kind === 'project' && <Icon name="flag" />}
+        {item.origin === 'google' && <Icon name="google" />}
         {visible.time && (
           <span className="cal-entry-time">{visible.time}</span>
         )}{' '}
         <span className="cal-entry-title">{visible.title}</span>
         {item.isRecurring && <Icon name="repeat" />}
+        {!item.editable && <Icon name="lock" />}
       </button>
-      {resize && !continuesAfter && (
+      {resize && item.editable && !continuesAfter && (
         <span
           ref={setResizeNode}
           {...resizeListeners}

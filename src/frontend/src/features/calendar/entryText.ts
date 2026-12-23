@@ -65,7 +65,9 @@ export function entryName(
       ? `task ${item.key}`
       : item.kind === 'project'
         ? 'project deadline'
-        : null;
+        : item.origin === 'google'
+          ? 'Google event'
+          : null;
   return [
     [visible.time, visible.title].filter(Boolean).join(' '),
     fullDate(date),
@@ -76,6 +78,7 @@ export function entryName(
     item.overdue ? 'overdue' : null,
     item.status === 'blocked' ? 'blocked' : null,
     item.archived ? 'archived' : null,
+    item.editable ? null : 'read only',
     calendar.name,
   ]
     .filter(Boolean)

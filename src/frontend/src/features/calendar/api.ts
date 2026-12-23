@@ -6,7 +6,12 @@ import {
   asString,
 } from '../../shared/api/parse';
 
-export const calendarKinds = ['personal', 'tasks', 'projects'] as const;
+export const calendarKinds = [
+  'personal',
+  'tasks',
+  'projects',
+  'google',
+] as const;
 export type CalendarKind = (typeof calendarKinds)[number];
 
 export const colourKeys = [
@@ -29,7 +34,12 @@ export interface NexusCalendar {
   isVisible: boolean;
   sortOrder: number;
   version: string;
+  /** False for a calendar of a connected account that was not chosen to be shown. */
+  isSelected: boolean;
 }
+
+export const origins = ['nexus', 'google'] as const;
+export type Origin = (typeof origins)[number];
 
 export const frequencies = ['daily', 'weekly', 'monthly', 'yearly'] as const;
 export type Frequency = (typeof frequencies)[number];
@@ -102,6 +112,9 @@ export interface CalendarItem {
   isException: boolean;
   /** The key that names this occurrence of its series. */
   occurrenceStart: string | null;
+  origin: Origin;
+  /** Whether NEXUS can change it. */
+  editable: boolean;
 }
 
 export interface CalendarItems {
@@ -128,6 +141,9 @@ export interface CalendarEvent {
   isRecurring: boolean;
   occurrenceStart: string | null;
   recurrence: Recurrence | null;
+  origin: Origin;
+  /** The provider's page for a mirrored event. */
+  webLink: string | null;
 }
 
 /**
@@ -187,6 +203,7 @@ export function parseCalendar(body: unknown): NexusCalendar {
     isVisible: asBoolean(value.isVisible),
     sortOrder: value.sortOrder,
     version: asString(value.version),
+    isSelected: asBoolean(value.isSelected),
   };
 }
 
@@ -212,6 +229,8 @@ export function parseItem(body: unknown): CalendarItem {
     isRecurring: asBoolean(value.isRecurring),
     isException: asBoolean(value.isException),
     occurrenceStart: asNullableString(value.occurrenceStart),
+    origin: asOneOf(value.origin, origins),
+    editable: asBoolean(value.editable),
   };
 }
 
@@ -254,6 +273,8 @@ export function parseEvent(body: unknown): CalendarEvent {
     occurrenceStart: asNullableString(value.occurrenceStart),
     recurrence:
       value.recurrence === null ? null : parseRecurrence(value.recurrence),
+    origin: asOneOf(value.origin, origins),
+    webLink: asNullableString(value.webLink),
   };
 }
 

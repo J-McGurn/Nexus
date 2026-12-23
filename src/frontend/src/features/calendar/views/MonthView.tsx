@@ -1,6 +1,7 @@
 import { useDroppable } from '@dnd-kit/core';
 import type { KeyboardEvent } from 'react';
 import type { CalendarItem, NexusCalendar } from '../api';
+import { entryKey } from '../entryText';
 import { fullDate, shortDate, weekdayName } from '../dates';
 import { layoutRow, type DayCell } from '../month';
 import { CalendarEntry, type EntryProps } from './CalendarEntry';
@@ -117,7 +118,7 @@ function Day({ cell, ...props }: MonthViewProps & { cell: DayCell }) {
             (placed) =>
               placed && (
                 <span
-                  key={`${placed.item.kind}:${placed.item.id}`}
+                  key={entryKey(placed.item)}
                   className={`cal-dot cal-colour-${props.calendars.get(placed.item.calendarId)?.colourKey}`}
                 />
               ),
@@ -129,7 +130,7 @@ function Day({ cell, ...props }: MonthViewProps & { cell: DayCell }) {
           {cell.lanes.map((placed, lane) =>
             placed ? (
               <CalendarEntry
-                key={`${placed.item.kind}:${placed.item.id}`}
+                key={entryKey(placed.item)}
                 item={placed.item}
                 calendar={props.calendars.get(placed.item.calendarId)!}
                 date={date}

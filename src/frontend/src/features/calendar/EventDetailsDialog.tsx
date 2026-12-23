@@ -100,6 +100,16 @@ function EventBody({ item, calendar, zone, onEdit, onDelete }: BodyProps) {
             </dd>
           </>
         )}
+        {!event.recurrence && event.isRecurring && !item.editable && (
+          <>
+            <dt>Repeats</dt>
+            <dd>
+              {item.status === 'series_not_expandable'
+                ? 'NEXUS cannot work out when this repeats, so only the first time is shown.'
+                : 'As set in Google Calendar.'}
+            </dd>
+          </>
+        )}
         {event.recurrence && (
           <>
             <dt>Repeats</dt>
@@ -128,16 +138,33 @@ function EventBody({ item, calendar, zone, onEdit, onDelete }: BodyProps) {
           </>
         )}
       </dl>
-      <div className="dialog-actions">
-        <Button
-          variant="quiet"
-          className="button--danger"
-          onClick={() => onDelete(event)}
-        >
-          Delete
-        </Button>
-        <Button onClick={() => onEdit(event)}>Edit</Button>
-      </div>
+      {item.editable ? (
+        <div className="dialog-actions">
+          <Button
+            variant="quiet"
+            className="button--danger"
+            onClick={() => onDelete(event)}
+          >
+            Delete
+          </Button>
+          <Button onClick={() => onEdit(event)}>Edit</Button>
+        </div>
+      ) : (
+        <>
+          <p className="muted">
+            This event is from Google Calendar. NEXUS shows it and does not
+            change it.
+          </p>
+          {event.webLink?.startsWith('https://') && (
+            <p className="dialog-actions">
+              <a href={event.webLink} target="_blank" rel="noreferrer">
+                Open in Google Calendar
+                <span className="visually-hidden"> (opens in a new tab)</span>
+              </a>
+            </p>
+          )}
+        </>
+      )}
     </>
   );
 }

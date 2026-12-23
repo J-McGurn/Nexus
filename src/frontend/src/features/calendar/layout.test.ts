@@ -29,6 +29,8 @@ function item(values: Partial<CalendarItem>): CalendarItem {
     isRecurring: false,
     isException: false,
     occurrenceStart: null,
+    origin: 'nexus',
+    editable: true,
     ...values,
   };
 }

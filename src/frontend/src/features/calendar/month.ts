@@ -17,8 +17,12 @@ export function spanOf(item: CalendarItem, zone: string): Span {
     };
   }
   const start = localParts(item.startUtc!, zone);
-  // An event that ends at midnight does not cover the day that starts then.
-  const last = localParts(new Date(Date.parse(item.endUtc!) - 1), zone);
+  // An event that ends at midnight does not cover the day that starts then. One from Google can have no length.
+  const end = Math.max(
+    Date.parse(item.endUtc!) - 1,
+    Date.parse(item.startUtc!),
+  );
+  const last = localParts(new Date(end), zone);
   return { first: start.date, last: last.date, startMinutes: start.minutes };
 }
 
