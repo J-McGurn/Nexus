@@ -175,7 +175,7 @@ The `calendar` feature is loaded on demand, and uses no calendar or date library
 | `views/` | The month grid, the week and day time grid, and one entry |
 | `useCalendarChanges.ts` | Moves shown at once, sent one after another for each entry, and undone if refused; and calendar visibility and colour |
 | `EventEditorDialog.tsx`, `EventDetailsDialog.tsx`, `CalendarSidebar.tsx`, `CalendarSettingsPage.tsx` | The dialogs, the sidebar and the time zone setting |
-| `GoogleSettings.tsx`, `googleApi.ts`, `googleText.ts` | Connecting Google, choosing calendars, sync now and disconnect, and what is said about them |
+| `GoogleSettings.tsx`, `googleApi.ts`, `googleText.ts` | Connecting Google, choosing calendars and what NEXUS may change, sync now, notices and disconnect, and what is said about them |
 | `storage.ts` | The view, date and sidebar choices kept per account, removed on sign-out |
 
 A change to the daylight saving rule in `dates.ts` needs the matching change to `ZonedTime` on the server. The two test suites use the same cases. `recurrence.ts` expands rules for the preview only, and is tested against `tests/fixtures/recurrence-cases.json`, as the server is.
@@ -249,7 +249,7 @@ Playwright tests in `e2e/` run in the installed Google Chrome, so no browser dow
 
 | File | What it covers |
 |---|---|
-| `calendar.spec.ts` | Creating from a slot, dragging and resizing, the remembered view and date, keyboard moves, a repeating event, a task's date changed from its page, a Google event that cannot be dragged, a 375px screen, and axe audits of the views and dialogs in both themes. |
+| `calendar.spec.ts` | Creating from a slot, dragging and resizing, the remembered view and date, keyboard moves, a repeating event, a task's date changed from its page, Google events that can and cannot be changed, a 375px screen, and axe audits of the views and dialogs in both themes. |
 | `appearance.spec.ts` | The Appearance dialog: opening, naming, initial focus, focus kept inside while tabbing in both directions, the page behind being inert, closing with Escape, the Close and Done buttons and the backdrop, and focus returning to the opening button. Theme and accent switching, including every accent in both themes, and the system setting. Persistence after reload, a saved choice applied before the first paint, and damaged or unrecognised saved values. |
 | `keyboard.spec.ts` | Tab and Shift+Tab order on a wide screen, every module reached, the skip link (shown on focus, moves focus to the main content), visible focus rings, `aria-current`, and focus moving to the main content after navigation, including browser back. |
 | `mobile-navigation.spec.ts` | The narrow-screen menu: hidden by default, opening, toggling, Escape, backdrop, following links, browser back, tab order, closing when focus would enter the content, widening the screen, no sideways scrolling, and the dialog fitting the screen. |

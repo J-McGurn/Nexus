@@ -1,15 +1,17 @@
 # Google Calendar setup
 
-NEXUS can show the calendars of one Google account beside its own. It reads them and does not change anything at Google. Each installation uses its own Google OAuth client, so this has to be set up once, by the person who runs it. Without it NEXUS works as usual, and calendar settings say that Google is not set up.
+NEXUS can show the calendars of one Google account beside its own, and change their events where you let it. Each installation uses its own Google OAuth client, so this has to be set up once, by the person who runs it. Without it NEXUS works as usual, and calendar settings say that Google is not set up.
 
 ## What NEXUS asks Google for
 
 | Scope | Why |
 |---|---|
 | `https://www.googleapis.com/auth/calendar.calendarlist.readonly` | To list the account's calendars, so that some can be chosen |
-| `https://www.googleapis.com/auth/calendar.events` | To read the events of the chosen calendars |
+| `https://www.googleapis.com/auth/calendar.events` | To read the events of the chosen calendars, and to create, change and delete events there when you do so in NEXUS |
 
-Both must be granted, or nothing is connected. The second scope would also allow events to be changed. NEXUS does not change them.
+Both must be granted, or nothing is connected.
+
+A chosen calendar that you own or can write to may be changed from NEXUS as soon as you choose it. Untick **Let NEXUS change events** in calendar settings to keep it read only. Changes made in NEXUS send nobody a message from Google. Try it first with a test account or a test calendar.
 
 ## In the Google Cloud console
 

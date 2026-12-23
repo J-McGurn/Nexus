@@ -6,7 +6,7 @@ Backups are manual. Scheduled or automated backups are not implemented.
 
 Note attachments are stored in the database, so a backup includes them, and grows with them.
 
-Where Google Calendar is connected, a backup also holds the mirrored events and the Google token in encrypted form. The key that decrypts the token is configuration and not in the backup: keep it apart from the backups. A restore without it keeps the events, and Google has to be connected again. See [Google Calendar setup](google-calendar-setup.md).
+Where Google Calendar is connected, a backup also holds the mirrored events, any changes not yet sent to Google and the Google token in encrypted form. The key that decrypts the token is configuration and not in the backup: keep it apart from the backups. A restore without it keeps the events, and Google has to be connected again. See [Google Calendar setup](google-calendar-setup.md).
 
 ## Where backups are stored
 
