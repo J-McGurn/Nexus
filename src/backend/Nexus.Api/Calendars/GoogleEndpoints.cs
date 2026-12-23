@@ -168,7 +168,7 @@ public static class GoogleEndpoints
         var result = await service.StartAsync(cancellationToken);
         if (result is ServiceResult<GoogleAuthorisationStart>.Ok ok)
         {
-            // Lax, not Strict: the specified cookie of this flow. It holds the state value and nothing else.
+            // Lax, as is usual for the state of a redirect flow. It holds the state value and nothing else.
             context.Response.Cookies.Append(CookieName, ok.Value.State, Cookie(context, environment, CalendarAuthorisationLifetime));
         }
 
