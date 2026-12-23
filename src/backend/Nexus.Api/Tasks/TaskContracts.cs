@@ -15,6 +15,9 @@ public sealed record UpdateTaskRequest(
     string? Title, string? Description, string? ProjectId, int? Priority, string? DueDate, string? StartDate, string? Version);
 
 /// <summary>A status changes only by naming a move.</summary>
+/// <summary>Changes only the due date.</summary>
+public sealed record SetDueDateRequest(string? DueDate, string? Version);
+
 public sealed record MoveTaskRequest(string? Move, string? Reason);
 
 public sealed record CommentRequest(string? Text);

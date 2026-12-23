@@ -235,6 +235,8 @@ public sealed class ProjectTaskOperationTests : IDisposable
         public Task<ServiceResult<TaskModel>> MoveAsync(Guid id, MoveTaskCommand command, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<ServiceResult> DeleteAsync(Guid id, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<ServiceResult<TaskModel>> SetDueDateAsync(Guid id, DateOnly? dueDate, string? version, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     // --- Changes that race ----------------------------------------------------------------------------------------

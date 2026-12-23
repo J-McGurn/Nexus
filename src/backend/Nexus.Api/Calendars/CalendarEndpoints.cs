@@ -1,0 +1,266 @@
+using System.Globalization;
+using Nexus.Api.Common;
+using Nexus.Api.Security;
+using Nexus.Application.Calendars;
+using Nexus.Application.Common;
+
+namespace Nexus.Api.Calendars;
+
+public static class CalendarEndpoints
+{
+    private const string Category = "Nexus.Api.Calendars";
+
+    /// <summary>
+    /// Maps <c>/calendars</c> and <c>/calendar</c>. Every endpoint needs authentication, and none takes a user
+    /// identifier.
+    /// </summary>
+    public static RouteGroupBuilder MapCalendarEndpoints(this RouteGroupBuilder api)
+    {
+        var calendars = api.MapGroup("/calendars")
+            .RequireAuthorization()
+            .AddEndpointFilter<NoStoreEndpointFilter>();
+
+        calendars.MapGet("", ListCalendarsAsync)
+            .WithName("ListCalendars")
+            .WithSummary("The current user's calendars. The three NEXUS calendars are created on first use.")
+            .Produces<CalendarListResponse>();
+
+        calendars.MapPut("{id:guid}", UpdateCalendarAsync)
+            .WithName("UpdateCalendar")
+            .WithSummary("Changes how a calendar is shown: visibility, colour and position. Needs the current version.")
+            .Produces<CalendarResponse>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        var calendar = api.MapGroup("/calendar")
+            .RequireAuthorization()
+            .AddEndpointFilter<NoStoreEndpointFilter>();
+
+        calendar.MapGet("items", ListItemsAsync)
+            .WithName("ListCalendarItems")
+            .WithSummary("Events, task due dates and project target dates between two instants, at most 93 days apart.")
+            .Produces<CalendarItemsResponse>()
+            .ProducesValidationProblem();
+
+        calendar.MapPost("events", CreateEventAsync)
+            .WithName("CreateCalendarEvent")
+            .WithSummary("Creates an event.")
+            .Produces<EventResponse>(StatusCodes.Status201Created)
+            .ProducesValidationProblem();
+
+        calendar.MapGet("events/{id:guid}", GetEventAsync)
+            .WithName("GetCalendarEvent")
+            .WithSummary("One event.")
+            .Produces<EventResponse>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        calendar.MapPut("events/{id:guid}", UpdateEventAsync)
+            .WithName("UpdateCalendarEvent")
+            .WithSummary("Replaces an event's editable fields. Needs the current version.")
+            .Produces<EventResponse>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        calendar.MapPost("events/{id:guid}/reschedule", RescheduleEventAsync)
+            .WithName("RescheduleCalendarEvent")
+            .WithSummary("Moves or resizes an event. Needs the current version.")
+            .Produces<EventResponse>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        calendar.MapDelete("events/{id:guid}", DeleteEventAsync)
+            .WithName("DeleteCalendarEvent")
+            .WithSummary("Deletes an event. Needs the current version.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        return api;
+    }
+
+    private static async Task<IResult> ListCalendarsAsync(ICalendarService service, CancellationToken cancellationToken) =>
+        TypedResults.Ok(new CalendarListResponse(
+            [.. (await service.ListCalendarsAsync(cancellationToken)).Select(CalendarResponse.From)]));
+
+    private static async Task<IResult> UpdateCalendarAsync(
+        Guid id, UpdateCalendarRequest request, ICalendarService service, CancellationToken cancellationToken) =>
+        (await service.UpdateCalendarAsync(
+            id,
+            new UpdateCalendarCommand(request.IsVisible, request.ColourKey, request.SortOrder, request.Version),
+            cancellationToken)).ToHttp(CalendarResponse.From);
+
+    private static async Task<IResult> ListItemsAsync(
+        string? from, string? to, ICalendarService service, CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        var start = Instant(errors, "from", from);
+        var end = Instant(errors, "to", to);
+        if (errors.HasErrors)
+        {
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        return (await service.ListItemsAsync(start, end, cancellationToken)).ToHttp(CalendarItemsResponse.From);
+    }
+
+    private static async Task<IResult> CreateEventAsync(
+        CreateEventRequest request, ICalendarService service, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        Guid? calendarId = Guid.TryParse(request.CalendarId, out var parsed) ? parsed : null;
+        var schedule = Schedule(
+            errors, request.StartDate, request.EndDate, request.StartLocal, request.EndLocal, request.TimeZoneId);
+        if (errors.HasErrors)
+        {
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        var result = await service.CreateEventAsync(
+            new CreateEventCommand(
+                calendarId, request.Title, request.Description, request.Location, request.AllDay, schedule),
+            cancellationToken);
+        Log(loggerFactory, result, "created");
+        return result is ServiceResult<EventModel>.Invalid invalid && invalid.Errors.ContainsKey("timeZoneId")
+            ? CalendarProblems.InvalidTimeZone(invalid.Errors.ToDictionary())
+            : result.ToCreated(EventResponse.From, created => $"{ApiRoutes.V1}/calendar/events/{created.Id}");
+    }
+
+    private static async Task<IResult> GetEventAsync(Guid id, ICalendarService service, CancellationToken cancellationToken) =>
+        (await service.GetEventAsync(id, cancellationToken)).ToHttp(EventResponse.From);
+
+    private static async Task<IResult> UpdateEventAsync(
+        Guid id,
+        UpdateEventRequest request,
+        ICalendarService service,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        var schedule = Schedule(
+            errors, request.StartDate, request.EndDate, request.StartLocal, request.EndLocal, request.TimeZoneId);
+        if (errors.HasErrors)
+        {
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        var result = await service.UpdateEventAsync(
+            id,
+            new UpdateEventCommand(
+                request.Title, request.Description, request.Location, request.AllDay, schedule, request.Version),
+            cancellationToken);
+        Log(loggerFactory, result, "updated");
+        return Answer(result);
+    }
+
+    private static async Task<IResult> RescheduleEventAsync(
+        Guid id,
+        RescheduleEventRequest request,
+        ICalendarService service,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        var schedule = Schedule(
+            errors, request.StartDate, request.EndDate, request.StartLocal, request.EndLocal, request.TimeZoneId);
+        if (errors.HasErrors)
+        {
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        var result = await service.RescheduleEventAsync(
+            id, new RescheduleEventCommand(schedule, request.Version), cancellationToken);
+        Log(loggerFactory, result, "rescheduled");
+        return Answer(result);
+    }
+
+    private static async Task<IResult> DeleteEventAsync(
+        Guid id,
+        string? version,
+        ICalendarService service,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        var expected = TextRules.RequireVersion(errors, version);
+        if (errors.HasErrors)
+        {
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        var result = await service.DeleteEventAsync(id, expected, cancellationToken);
+        if (result is ServiceResult.Ok)
+        {
+            loggerFactory.CreateLogger(Category).LogInformation("Event {EventId} deleted.", id);
+        }
+
+        return result.ToNoContent();
+    }
+
+    private static IResult Answer(ServiceResult<EventModel> result) =>
+        result is ServiceResult<EventModel>.Invalid invalid && invalid.Errors.ContainsKey("timeZoneId")
+            ? CalendarProblems.InvalidTimeZone(invalid.Errors.ToDictionary())
+            : result.ToHttp(EventResponse.From);
+
+    private static ScheduleInput Schedule(
+        ValidationErrors errors,
+        string? startDate,
+        string? endDate,
+        string? startLocal,
+        string? endLocal,
+        string? timeZoneId) =>
+        new(
+            QueryParsing.Date(errors, "startDate", "start date", startDate),
+            QueryParsing.Date(errors, "endDate", "end date", endDate),
+            LocalTime(errors, "startLocal", startLocal),
+            LocalTime(errors, "endLocal", endLocal),
+            timeZoneId);
+
+    private static DateTime? LocalTime(ValidationErrors errors, string field, string? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (DateTime.TryParseExact(
+            value, EventResponse.LocalTimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local))
+        {
+            return local;
+        }
+
+        errors.Add(field, "Give a date and time written as YYYY-MM-DDTHH:mm.");
+        return null;
+    }
+
+    // An instant must say its offset, so that it cannot be read in the server's zone by mistake.
+    private static DateTimeOffset? Instant(ValidationErrors errors, string field, string? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        string[] formats = ["yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.fff'Z'"];
+        if (DateTimeOffset.TryParseExact(
+            value, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant))
+        {
+            return instant.ToUniversalTime();
+        }
+
+        errors.Add(field, "Give an instant written as YYYY-MM-DDTHH:mm:ssZ.");
+        return null;
+    }
+
+    // The identifier and the outcome only. Titles, descriptions and locations are never logged.
+    private static void Log(ILoggerFactory loggerFactory, ServiceResult<EventModel> result, string outcome)
+    {
+        if (result is ServiceResult<EventModel>.Ok ok)
+        {
+            loggerFactory.CreateLogger(Category).LogInformation("Event {EventId} {Outcome}.", ok.Value.Id, outcome);
+        }
+    }
+}

@@ -166,6 +166,52 @@ public sealed class TaskService(NexusDbContext db, ICurrentUser currentUser, Tim
         return await GetAsync(id, cancellationToken);
     }
 
+    public async Task<ServiceResult<TaskModel>> SetDueDateAsync(
+        Guid id, DateOnly? dueDate, string? version, CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        TaskRules.ValidateDueDate(errors, dueDate);
+        var expected = TextRules.RequireVersion(errors, version);
+        if (errors.HasErrors)
+        {
+            return new ServiceResult<TaskModel>.Invalid(errors.ToDictionary());
+        }
+
+        var task = await LoadAsync(id, cancellationToken);
+        if (task is null)
+        {
+            return new ServiceResult<TaskModel>.NotFound();
+        }
+
+        var entry = db.Entry(task);
+        if (ConcurrencyToken.Read(entry) != expected)
+        {
+            return new ServiceResult<TaskModel>.Conflict();
+        }
+
+        if (dueDate < task.StartDate)
+        {
+            errors.Add("dueDate", TaskRules.DueBeforeStartMessage);
+            return new ServiceResult<TaskModel>.Invalid(errors.ToDictionary());
+        }
+
+        ConcurrencyToken.SetExpected(entry, expected);
+        var now = time.GetStorableUtcNow();
+        var changes = task.Update(
+            task.Title, task.Description, task.ProjectId, task.Priority, dueDate, now, task.StartDate);
+        db.TaskHistory.AddRange(changes.Select(change => TaskHistoryEntry.Edited(task, change, now)));
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new ServiceResult<TaskModel>.Conflict();
+        }
+
+        return await GetAsync(id, cancellationToken);
+    }
+
     public async Task<ServiceResult<TaskModel>> MoveAsync(
         Guid id, MoveTaskCommand command, CancellationToken cancellationToken)
     {

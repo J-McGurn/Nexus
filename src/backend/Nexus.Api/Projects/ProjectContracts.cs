@@ -9,6 +9,9 @@ public sealed record CreateProjectRequest(string? Name, string? Description, str
 
 public sealed record UpdateProjectRequest(string? Name, string? Description, string? KeyPrefix, string? TargetDate, string? Version);
 
+/// <summary>Changes only the target date.</summary>
+public sealed record SetTargetDateRequest(string? TargetDate, string? Version);
+
 public sealed record ProjectProgressResponse(int TotalTasks, int CompletedTasks, int Percent);
 
 public sealed record StatusCountsResponse(int ToDo, int InProgress, int Blocked, int Done, int Cancelled);

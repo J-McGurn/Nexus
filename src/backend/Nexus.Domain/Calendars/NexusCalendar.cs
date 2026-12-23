@@ -29,4 +29,54 @@ public sealed class NexusCalendar : IOwnedByUser
     public DateTimeOffset CreatedUtc { get; private set; }
 
     public DateTimeOffset UpdatedUtc { get; private set; }
+
+    /// <summary>One of the three calendars that every account has.</summary>
+    public static NexusCalendar CreateSystem(Guid ownerId, CalendarKind kind, DateTimeOffset now)
+    {
+        if (ownerId == Guid.Empty)
+        {
+            throw new ArgumentException("A calendar needs an owner.", nameof(ownerId));
+        }
+
+        var (name, colour) = kind switch
+        {
+            CalendarKind.Personal => ("NEXUS Personal", "blue"),
+            CalendarKind.Tasks => ("NEXUS Tasks", "teal"),
+            CalendarKind.Projects => ("NEXUS Projects", "violet"),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+
+        return new NexusCalendar
+        {
+            Id = Guid.CreateVersion7(),
+            OwnerId = ownerId,
+            Kind = kind,
+            Name = name,
+            ColourKey = colour,
+            IsVisible = true,
+            SortOrder = (int)kind,
+            CreatedUtc = now,
+            UpdatedUtc = now,
+        };
+    }
+
+    /// <summary>Changes how the calendar is shown. Returns whether anything changed.</summary>
+    public bool Display(bool isVisible, string colourKey, int sortOrder, DateTimeOffset now)
+    {
+        if (!CalendarColours.All.Contains(colourKey))
+        {
+            throw new ArgumentException("The colour is not one of the presets.", nameof(colourKey));
+        }
+
+        if (isVisible == IsVisible && colourKey == ColourKey && sortOrder == SortOrder)
+        {
+            return false;
+        }
+
+        IsVisible = isVisible;
+        ColourKey = colourKey;
+        SortOrder = sortOrder;
+        UpdatedUtc = now;
+        return true;
+    }
 }

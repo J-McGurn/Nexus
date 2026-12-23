@@ -118,7 +118,8 @@ public class OwnershipArchitectureTests
         // check, a composite foreign key and cross-user tests.
         string[] references =
         [
-            "CreateNoteFolderRequest.ParentFolderId", "CreateNoteRequest.FolderId", "CreateTaskRequest.ProjectId",
+            "CreateEventRequest.CalendarId", "CreateNoteFolderRequest.ParentFolderId", "CreateNoteRequest.FolderId",
+            "CreateTaskRequest.ProjectId",
             "MoveNoteFolderRequest.ParentFolderId", "MoveNoteRequest.FolderId", "ProjectAssociationRequest.ProjectId",
             "UpdateTaskRequest.ProjectId",
         ];

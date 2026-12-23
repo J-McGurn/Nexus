@@ -225,6 +225,43 @@ public sealed class ProjectService(
         return await GetAsync(id, today: null, cancellationToken);
     }
 
+    public async Task<ServiceResult<ProjectModel>> SetTargetDateAsync(
+        Guid id, DateOnly? targetDate, string? version, CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        ProjectRules.ValidateTargetDate(errors, targetDate);
+        var expected = TextRules.RequireVersion(errors, version);
+        if (errors.HasErrors)
+        {
+            return new ServiceResult<ProjectModel>.Invalid(errors.ToDictionary());
+        }
+
+        var project = await LoadAsync(id, cancellationToken);
+        if (project is null)
+        {
+            return new ServiceResult<ProjectModel>.NotFound();
+        }
+
+        var entry = db.Entry(project);
+        if (ConcurrencyToken.Read(entry) != expected)
+        {
+            return new ServiceResult<ProjectModel>.Conflict();
+        }
+
+        ConcurrencyToken.SetExpected(entry, expected);
+        project.Update(project.Name, project.Description, project.KeyPrefix, time.GetStorableUtcNow(), targetDate);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new ServiceResult<ProjectModel>.Conflict();
+        }
+
+        return await GetAsync(id, today: null, cancellationToken);
+    }
+
     public Task<ServiceResult<ProjectModel>> ArchiveAsync(Guid id, CancellationToken cancellationToken) =>
         ChangeStateAsync(id, project => project.Archive(time.GetStorableUtcNow()), cancellationToken);
 

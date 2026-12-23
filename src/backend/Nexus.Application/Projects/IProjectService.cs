@@ -18,6 +18,12 @@ public interface IProjectService
     /// <summary>Replaces the editable fields. The command carries the version that the caller read.</summary>
     Task<ServiceResult<ProjectModel>> UpdateAsync(Guid id, UpdateProjectCommand command, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Changes only the target date, as a drag on the calendar does. It needs the version that the caller read.
+    /// </summary>
+    Task<ServiceResult<ProjectModel>> SetTargetDateAsync(
+        Guid id, DateOnly? targetDate, string? version, CancellationToken cancellationToken);
+
     /// <summary>Repeating the request changes nothing.</summary>
     Task<ServiceResult<ProjectModel>> ArchiveAsync(Guid id, CancellationToken cancellationToken);
 

@@ -16,6 +16,8 @@ public sealed class ModuleConventionTests
     [InlineData("Projects", "Tasks")]
     [InlineData("Tasks", "Projects")]
     [InlineData("Notes", "Projects")]
+    [InlineData("Calendars", "Tasks")]
+    [InlineData("Calendars", "Projects")]
     public void A_module_only_reads_the_tables_of_another_module(string module, string otherTable)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -64,10 +66,38 @@ public sealed class ModuleConventionTests
                 "GET /api/v1/projects", "GET /api/v1/projects/key-suggestion", "GET /api/v1/projects/{id:guid}",
                 "GET /api/v1/projects/{id:guid}/activity", "GET /api/v1/tasks", "GET /api/v1/tasks/{id:guid}",
                 "GET /api/v1/tasks/{id:guid}/comments", "GET /api/v1/tasks/{id:guid}/feed", "GET /api/v1/tasks/{id:guid}/history",
-                "POST /api/v1/projects", "POST /api/v1/projects/{id:guid}/archive", "POST /api/v1/projects/{id:guid}/unarchive",
-                "POST /api/v1/tasks", "POST /api/v1/tasks/{id:guid}/comments", "POST /api/v1/tasks/{id:guid}/moves",
+                "POST /api/v1/projects", "POST /api/v1/projects/{id:guid}/archive", "POST /api/v1/projects/{id:guid}/target-date",
+                "POST /api/v1/projects/{id:guid}/unarchive",
+                "POST /api/v1/tasks", "POST /api/v1/tasks/{id:guid}/comments", "POST /api/v1/tasks/{id:guid}/due-date",
+                "POST /api/v1/tasks/{id:guid}/moves",
                 "PUT /api/v1/projects/{id:guid}", "PUT /api/v1/tasks/{id:guid}",
                 "PUT /api/v1/tasks/{id:guid}/comments/{commentId:guid}",
+            ],
+            routes);
+        Assert.All(endpoints, e => Assert.NotEmpty(e.Metadata.GetOrderedMetadata<IAuthorizeData>()));
+    }
+
+    [Fact]
+    public async Task Every_calendar_endpoint_is_enumerated_by_the_guards_and_requires_authorization()
+    {
+        await using var factory = new NexusApiFactory(TestDatabase.ConnectionString);
+        using var client = factory.CreateTestClient();
+        _ = await client.GetAsync("/api/v1/me");
+
+        var endpoints = TestEndpointRegistry.AllEndpoints(factory.Services)
+            .Where(e => Regex.IsMatch(e.RoutePattern.RawText!, "^/api/v1/calendars?(/|$)"))
+            .ToList();
+        var routes = endpoints
+            .Select(e => $"{e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods[0]} {e.RoutePattern.RawText!.TrimEnd('/')}")
+            .Distinct()
+            .Order(StringComparer.Ordinal);
+
+        Assert.Equal(
+            [
+                "DELETE /api/v1/calendar/events/{id:guid}", "GET /api/v1/calendar/events/{id:guid}",
+                "GET /api/v1/calendar/items", "GET /api/v1/calendars", "POST /api/v1/calendar/events",
+                "POST /api/v1/calendar/events/{id:guid}/reschedule", "PUT /api/v1/calendar/events/{id:guid}",
+                "PUT /api/v1/calendars/{id:guid}",
             ],
             routes);
         Assert.All(endpoints, e => Assert.NotEmpty(e.Metadata.GetOrderedMetadata<IAuthorizeData>()));

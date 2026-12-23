@@ -1,5 +1,6 @@
 using Nexus.Api;
 using Nexus.Api.Authentication;
+using Nexus.Api.Calendars;
 using Nexus.Api.Health;
 using Nexus.Api.Me;
 using Nexus.Api.Notes;
@@ -59,6 +60,7 @@ api.MapMeEndpoints().MapPreferencesEndpoints();
 api.MapProjectEndpoints();
 api.MapTaskEndpoints();
 api.MapNoteEndpoints();
+api.MapCalendarEndpoints();
 
 app.Run();
 
