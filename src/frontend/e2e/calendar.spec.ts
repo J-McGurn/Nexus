@@ -53,7 +53,7 @@ test('creates an event from a slot, drags and resizes it, and comes back to the 
   await page.goto('/calendar');
   await expect(page.getByRole('grid', { name: 'Month' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Week' }).click();
+  await page.getByRole('combobox', { name: 'View' }).selectOption('Week');
   await cell(page, 23, '09:00').click();
   const dialog = page.getByRole('dialog', { name: 'New event' });
   await expect(dialog.getByLabel(/^Title/)).toBeFocused();
@@ -292,7 +292,7 @@ test('works on a narrow screen: a drawer of calendars, and a day from the month'
   await expect(page.getByRole('grid', { name: 'Day' })).toBeVisible();
   await expect(entry(page, 'Stand-up')).toBeVisible();
   expect(await scrollsSideways(page)).toBe(false);
-  await page.getByRole('button', { name: 'Week' }).click();
+  await page.getByRole('combobox', { name: 'View' }).selectOption('Week');
   expect(await scrollsSideways(page)).toBe(false);
 });
 

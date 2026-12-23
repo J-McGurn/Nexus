@@ -111,7 +111,10 @@ describe('the calendar page', () => {
     setUp();
     const user = await open();
 
-    await user.click(screen.getByRole('button', { name: 'Week' }));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'View' }),
+      'Week',
+    );
     await user.click(screen.getByRole('button', { name: 'Next week' }));
 
     const location = () => screen.getByTestId('location').textContent;
@@ -194,7 +197,7 @@ describe('the calendar page', () => {
     await user.click(await screen.findByRole('button', { name: 'Try again' }));
 
     expect(
-      await screen.findByText(/Nothing scheduled this month/),
+      await screen.findByRole('grid', { name: 'Month' }),
     ).toBeInTheDocument();
   });
 });
@@ -203,7 +206,6 @@ describe('creating and editing events', () => {
   it('creates an event from a day with the keyboard', async () => {
     const api = setUp();
     const user = await open();
-    await screen.findByText(/Nothing scheduled/);
 
     day(today).focus();
     await user.keyboard('{ArrowRight}');

@@ -79,11 +79,6 @@ const viewNames: Record<View, string> = {
   week: 'Week',
   day: 'Day',
 };
-const emptyLines: Record<View, string> = {
-  month: 'Nothing scheduled this month.',
-  week: 'Nothing scheduled this week.',
-  day: 'Nothing scheduled on this day.',
-};
 
 export function CalendarPage() {
   const { state } = useAuth();
@@ -293,11 +288,6 @@ function Workspace({
       calendars.get(item.calendarId)?.isVisible &&
       (showArchived || !item.archived),
   );
-  const anyInPeriod = shown.some((item) => {
-    const span = spanOf(item, zone);
-    return span.first <= days[days.length - 1]! && span.last >= days[0]!;
-  });
-
   const cursor = days.includes(cursorState.date)
     ? cursorState
     : {
@@ -621,32 +611,20 @@ function Workspace({
           <h2 className="cal-heading" aria-live="polite">
             {periodHeading(view, date)}
           </h2>
-          <label className="cal-jump">
-            Go to date
-            <input
-              type="date"
+          <label className="cal-view">
+            <span className="visually-hidden">View</span>
+            <select
               className="control"
-              value={date}
-              min="2000-01-01"
-              max="2100-12-31"
-              onChange={(event) => {
-                const value = event.target.value;
-                if (isDate(value) && value >= '2000-01-01') show(view, value);
-              }}
-            />
+              value={view}
+              onChange={(event) => show(event.target.value as View, date)}
+            >
+              {views.map((option) => (
+                <option key={option} value={option}>
+                  {viewNames[option]}
+                </option>
+              ))}
+            </select>
           </label>
-          <div className="cal-views" role="group" aria-label="View">
-            {views.map((option) => (
-              <Button
-                key={option}
-                variant={option === view ? 'primary' : 'quiet'}
-                aria-pressed={option === view}
-                onClick={() => show(option, date)}
-              >
-                {viewNames[option]}
-              </Button>
-            ))}
-          </div>
         </div>
 
         <p role="status" className="visually-hidden">
@@ -684,14 +662,6 @@ function Workspace({
 
         {!data && items.state.kind === 'loading' && (
           <LoadingState label="Loading calendar…" />
-        )}
-        {data && items.state.kind === 'success' && !anyInPeriod && (
-          <p className="cal-empty">
-            {emptyLines[view]}{' '}
-            <Button variant="quiet" onClick={() => create(now.date)}>
-              Create an event
-            </Button>
-          </p>
         )}
         {data && (
           <DndContext

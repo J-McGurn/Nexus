@@ -84,7 +84,9 @@ test('events and task dates are saved by the real API, and stay with their owner
   const stranger = await other.newPage();
   await register(stranger, uniqueEmail('calendar-other'));
   await stranger.goto(`/calendar?view=month&date=${day}`);
-  await expect(stranger.getByText(/Nothing scheduled/)).toBeVisible();
+  await expect(stranger.getByRole('grid', { name: 'Month' })).toBeVisible();
+  await expect(entry(stranger, 'Design review')).toHaveCount(0);
+  await expect(entry(stranger, 'Send invoice')).toHaveCount(0);
   expect(
     (await stranger.request.get(`/api/v1/tasks/${task.id}`)).status(),
   ).toBe(404);

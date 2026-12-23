@@ -1,5 +1,10 @@
 /* The calendar: a sidebar of calendars, a toolbar, and the month, week and day grids. */
 
+/* The calendar uses the whole width of the window, unlike pages that are read. */
+.app-main:has(.cal-layout) {
+  max-width: none;
+}
+
 .cal-layout {
   display: grid;
   grid-template-columns: 14rem minmax(0, 1fr);
@@ -144,21 +149,12 @@
   font-size: var(--font-size-heading-2);
 }
 
-.cal-jump {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-small);
-}
-
-.cal-jump .control {
-  width: auto;
-}
-
-.cal-views {
-  display: inline-flex;
-  gap: var(--space-1);
+.cal-view {
   margin-left: auto;
+}
+
+.cal-view .control {
+  width: auto;
 }
 
 .cal-empty {
@@ -563,6 +559,64 @@
   font-size: var(--font-size-small);
 }
 
+/* Where there is room, the calendar is at least as tall as the window. */
+@media (min-width: 48rem) {
+  .app-main:has(.cal-layout) {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100vh - var(--header-height));
+    padding-bottom: var(--space-3);
+  }
+
+  .cal-layout {
+    flex: 1 0 auto;
+    align-items: stretch;
+  }
+
+  .cal-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* The weeks share the height, and a busy month is longer than the window. */
+  .cal-month {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+
+  .cal-month-row:not(.cal-month-head) {
+    flex: 1 0 auto;
+  }
+
+  .cal-day {
+    min-height: 6rem;
+  }
+
+  /* Week and day take exactly the window's height, and the hours scroll inside it. */
+  .app-main:has(.cal-time) {
+    height: calc(100vh - var(--header-height));
+  }
+
+  .app-main:has(.cal-time) .cal-layout {
+    flex: 1 1 0;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .app-main:has(.cal-time) .cal-sidebar {
+    overflow-y: auto;
+  }
+
+  /* A short window scrolls the page rather than squeezing the hours away. */
+  .cal-time {
+    flex: 1 1 20rem;
+    min-height: 20rem;
+    max-height: none;
+  }
+}
+
 /* Between a phone and a wide screen the sidebar can be closed. */
 @media (max-width: 68.75rem) {
   .cal-sidebar-toggle {
@@ -624,13 +678,6 @@
 
   .cal-slot-row .cal-entry {
     min-height: 0;
-  }
-}
-
-@media (max-width: 37.5rem) {
-  .cal-views {
-    width: 100%;
-    margin-left: 0;
   }
 }
 
