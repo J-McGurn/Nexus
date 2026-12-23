@@ -37,5 +37,7 @@ internal sealed class ProjectConfiguration : IEntityTypeConfiguration<Project>
         // The target of the tasks' composite foreign key, so that a task can only name a project of its own owner.
         builder.HasAlternateKey(p => new { p.OwnerId, p.Id }).HasName("AK_Projects_OwnerId_Id");
         builder.HasIndex(p => new { p.OwnerId, p.Status, p.Name });
+        // The calendar reads the projects whose target date is in a range of dates.
+        builder.HasIndex(p => new { p.OwnerId, p.TargetDate }).HasFilter("\"TargetDate\" IS NOT NULL");
     }
 }

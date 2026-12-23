@@ -24,46 +24,58 @@ public sealed class UserPreferencesService(NexusDbContext db, ICurrentUser curre
         var saved = await db.UserPreferences
             .AsNoTracking()
             .Where(p => p.OwnerId == userId)
-            .Select(p => new { p.Theme, p.Accent })
+            .Select(p => new { p.Theme, p.Accent, p.TimeZoneId })
             .SingleOrDefaultAsync(cancellationToken);
 
         return saved is null
             ? new UserPreferencesView(UserPreferences.DefaultTheme, UserPreferences.DefaultAccent, IsSaved: false)
-            : new UserPreferencesView(saved.Theme, saved.Accent, IsSaved: true);
+            : new UserPreferencesView(saved.Theme, saved.Accent, IsSaved: true, saved.TimeZoneId);
     }
 
     public async Task<UserPreferencesView> SaveAsync(
-        ThemePreference theme, AccentPreference accent, CancellationToken cancellationToken)
+        ThemePreference theme, AccentPreference accent, string? timeZoneId, CancellationToken cancellationToken)
     {
         var userId = currentUser.GetRequiredUserId();
         var now = timeProvider.GetUtcNow();
 
-        if (await UpdateAsync(userId, theme, accent, now, cancellationToken) == 0)
+        if (await UpdateAsync(userId, theme, accent, timeZoneId, now, cancellationToken) == 0)
         {
             try
             {
-                db.UserPreferences.Add(new UserPreferences(userId, theme, accent, now));
+                db.UserPreferences.Add(new UserPreferences(userId, theme, accent, now, timeZoneId));
                 await db.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
                 // A concurrent first save inserted the row. Forget the failed insert and update that row.
                 db.ChangeTracker.Clear();
-                await UpdateAsync(userId, theme, accent, now, cancellationToken);
+                await UpdateAsync(userId, theme, accent, timeZoneId, now, cancellationToken);
             }
         }
 
-        return new UserPreferencesView(theme, accent, IsSaved: true);
+        var kept = timeZoneId ?? (await GetAsync(cancellationToken)).TimeZoneId;
+        return new UserPreferencesView(theme, accent, IsSaved: true, kept);
     }
 
     private Task<int> UpdateAsync(
-        Guid userId, ThemePreference theme, AccentPreference accent, DateTimeOffset now, CancellationToken cancellationToken) =>
+        Guid userId,
+        ThemePreference theme,
+        AccentPreference accent,
+        string? timeZoneId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken) =>
         db.UserPreferences
             .Where(p => p.OwnerId == userId)
             .ExecuteUpdateAsync(
-                set => set
-                    .SetProperty(p => p.Theme, theme)
-                    .SetProperty(p => p.Accent, accent)
-                    .SetProperty(p => p.UpdatedUtc, now),
+                set =>
+                {
+                    set.SetProperty(p => p.Theme, theme)
+                        .SetProperty(p => p.Accent, accent)
+                        .SetProperty(p => p.UpdatedUtc, now);
+                    if (timeZoneId is not null)
+                    {
+                        set.SetProperty(p => p.TimeZoneId, timeZoneId);
+                    }
+                },
                 cancellationToken);
 }

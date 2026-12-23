@@ -91,6 +91,7 @@ export interface SavedPreferences {
   theme: string;
   accent: string;
   isSaved: boolean;
+  timeZoneId: string | null;
 }
 
 /** What the server holds for the signed-in user of this page, read through the page's own session. */

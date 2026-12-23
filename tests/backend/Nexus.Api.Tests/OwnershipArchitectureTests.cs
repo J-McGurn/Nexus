@@ -124,6 +124,8 @@ public class OwnershipArchitectureTests
         ];
         var offenders = requests
             .SelectMany(request => request.GetProperties().Select(property => (Type: request.Name, property.Name)))
+            // A time zone identifier names an IANA zone, not a record.
+            .Where(p => p.Name != "TimeZoneId")
             .Where(p => p.Name.Contains("Owner", StringComparison.OrdinalIgnoreCase)
                 || p.Name.Contains("User", StringComparison.OrdinalIgnoreCase)
                 || p.Name.EndsWith("Id", StringComparison.Ordinal))

@@ -1,12 +1,17 @@
+using Nexus.Api.Common;
 using Nexus.Application.Preferences;
 using Nexus.Domain.Preferences;
+using Nexus.Domain.Time;
 
 namespace Nexus.Api.Preferences;
 
-/// <summary>The request body. It carries only the two values. There is no owner or user identifier, and none is read.</summary>
-public sealed record UpdatePreferencesRequest(string? Theme, string? Accent);
+/// <summary>
+/// The request body. There is no owner or user identifier, and none is read. A time zone that is left out keeps the
+/// saved one.
+/// </summary>
+public sealed record UpdatePreferencesRequest(string? Theme, string? Accent, string? TimeZoneId = null);
 
-public sealed record PreferencesResponse(string Theme, string Accent, bool IsSaved);
+public sealed record PreferencesResponse(string Theme, string Accent, bool IsSaved, string? TimeZoneId);
 
 public static class PreferencesEndpoints
 {
@@ -32,11 +37,11 @@ public static class PreferencesEndpoints
 
         preferences.MapGet("", GetAsync)
             .WithName("GetPreferences")
-            .WithSummary("The current user's appearance preferences, or the defaults when none are saved.");
+            .WithSummary("The current user's appearance preferences and time zone, or the defaults when none are saved.");
 
         preferences.MapPut("", PutAsync)
             .WithName("PutPreferences")
-            .WithSummary("Saves the current user's appearance preferences.");
+            .WithSummary("Saves the current user's appearance preferences and, when given, time zone.");
 
         return me;
     }
@@ -58,17 +63,32 @@ public static class PreferencesEndpoints
             errors["accent"] = [$"The accent must be one of: {string.Join(", ", Accents.Keys)}."];
         }
 
-        if (errors.Count > 0)
+        string? timeZoneId = null;
+        if (request.TimeZoneId is not null)
         {
-            return TypedResults.ValidationProblem(errors);
+            if (TimeZones.TryFind(request.TimeZoneId, out var zone))
+            {
+                timeZoneId = zone.Id;
+            }
+            else
+            {
+                errors["timeZoneId"] = [CalendarProblems.InvalidTimeZoneMessage];
+            }
         }
 
-        var saved = await service.SaveAsync(Themes[request.Theme!], Accents[request.Accent!], cancellationToken);
+        if (errors.Count > 0)
+        {
+            return errors.ContainsKey("timeZoneId")
+                ? CalendarProblems.InvalidTimeZone(errors)
+                : TypedResults.ValidationProblem(errors);
+        }
+
+        var saved = await service.SaveAsync(Themes[request.Theme!], Accents[request.Accent!], timeZoneId, cancellationToken);
         return TypedResults.Ok(ToResponse(saved));
     }
 
     private static PreferencesResponse ToResponse(UserPreferencesView view) =>
-        new(Name(Themes, view.Theme), Name(Accents, view.Accent), view.IsSaved);
+        new(Name(Themes, view.Theme), Name(Accents, view.Accent), view.IsSaved, view.TimeZoneId);
 
     private static string Name<T>(IReadOnlyDictionary<string, T> names, T value) where T : struct, Enum =>
         names.First(pair => EqualityComparer<T>.Default.Equals(pair.Value, value)).Key;

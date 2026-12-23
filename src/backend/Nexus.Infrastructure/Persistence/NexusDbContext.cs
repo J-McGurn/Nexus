@@ -4,11 +4,13 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Nexus.Application.Ownership;
+using Nexus.Domain.Calendars;
 using Nexus.Domain.Notes;
 using Nexus.Domain.Ownership;
 using Nexus.Domain.Preferences;
 using Nexus.Domain.Projects;
 using Nexus.Domain.Tasks;
+using Nexus.Domain.Time;
 using Nexus.Infrastructure.Identity;
 
 namespace Nexus.Infrastructure.Persistence;
@@ -42,6 +44,10 @@ public sealed class NexusDbContext(DbContextOptions<NexusDbContext> options, ICu
 
     public DbSet<NoteAttachmentContent> NoteAttachmentContents => Set<NoteAttachmentContent>();
 
+    public DbSet<NexusCalendar> Calendars => Set<NexusCalendar>();
+
+    public DbSet<CalendarEvent> CalendarEvents => Set<CalendarEvent>();
+
     // Read by the query filter for every query this context instance runs. It is null when there is no
     // authenticated user, and then no owned row matches, so anonymous and background contexts see nothing.
     private Guid? CurrentUserId => currentUser.UserId;
@@ -56,6 +62,7 @@ public sealed class NexusDbContext(DbContextOptions<NexusDbContext> options, ICu
             entity.Property(p => p.Theme).HasConversion<string>().HasMaxLength(16).IsRequired();
             entity.Property(p => p.Accent).HasConversion<string>().HasMaxLength(16).IsRequired();
             entity.Property(p => p.UpdatedUtc).IsRequired();
+            entity.Property(p => p.TimeZoneId).HasMaxLength(TimeZones.IdentifierMaxLength);
         });
 
         // Each module maps its own entities. They must be in the model before the ownership convention below runs.

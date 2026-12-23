@@ -68,5 +68,7 @@ internal sealed class TaskConfiguration : IEntityTypeConfiguration<TaskItem>
         builder.HasIndex(t => new { t.OwnerId, t.ProjectId, t.Status });
         builder.HasIndex(t => new { t.OwnerId, t.Status, t.CreatedUtc });
         builder.HasIndex(t => new { t.OwnerId, t.Status, t.DueDate });
+        // The calendar reads the tasks due in a range of dates, whatever their status.
+        builder.HasIndex(t => new { t.OwnerId, t.DueDate }).HasFilter("\"DueDate\" IS NOT NULL");
     }
 }
