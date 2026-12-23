@@ -108,14 +108,38 @@ test('moves entries with the keyboard, and drags a task to another date', async 
   });
   await page.goto('/calendar?view=month&date=2026-12-23');
 
+  // A key press from a test does not reach Chrome's own shortcuts, so whether Alt+Left goes back cannot be tried
+  // here. What the page controls is that it cancels the key, which is what stops Chrome.
+  await page.evaluate(() => {
+    const pressed: KeyboardEvent[] = [];
+    Object.assign(window, { pressed });
+    // Taken on the way down, because the entry stops the event there, and read afterwards.
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key === 'ArrowLeft') pressed.push(event);
+      },
+      true,
+    );
+  });
+  const cancelled = () =>
+    page.evaluate(() =>
+      (window as unknown as { pressed: KeyboardEvent[] }).pressed.map(
+        (event) => event.defaultPrevented,
+      ),
+    );
+
+  await page.getByRole('heading', { level: 2, name: /December/ }).click();
+  await page.keyboard.press('Alt+ArrowLeft');
+  expect(await cancelled()).toEqual([false]);
+
   await entry(page, 'Stand-up').focus();
   await page.keyboard.press('Alt+ArrowLeft');
+  expect(await cancelled()).toEqual([false, true]);
   await expect
     .poll(() => calendar.events[0]!.startLocal)
     .toBe('2026-12-22T09:00');
   await expect(entry(page, 'Stand-up')).toBeFocused();
-  // Alt with the left arrow moved the event, and did not go back in the history.
-  await expect(page).toHaveURL(/date=2026-12-23/);
 
   // Along the same week, so that the page does not scroll during the drag.
   const from = await centre(entry(page, 'Send invoice'));
