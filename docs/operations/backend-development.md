@@ -49,7 +49,7 @@ To add a migration after changing the model:
 dotnet ef migrations add <Name> --project src/backend/Nexus.Infrastructure --startup-project src/backend/Nexus.Api --output-dir Persistence/Migrations
 ```
 
-Review the generated migration before using it. A test fails if the model has changes that no migration contains. The API project carries `Microsoft.EntityFrameworkCore.Design` privately (`PrivateAssets="all"`), because the tool needs an executable startup project. The migrations are `InitialIdentityAndPreferences` (ASP.NET Core Identity's full store schema and `UserPreferences`), `AddProjects`, `AddTasks`, `AddTaskPriorityAndDueDate`, `AddWorkflowKeysAndHistory`, `AddTaskCommentsAndStartDate`, `AddProjectTargetDate`, `AddNotes` and `AddNoteAttachments`. `AddWorkflowKeysAndHistory` rewrites existing task statuses and priorities and assigns keys, and reverting it loses information, so take a backup first. The generated code of the project and task migrations lists an `xmin` column. That is expected: `xmin` is a system column that PostgreSQL gives every row, and the SQL that runs creates no column. After adding a migration, do not pass `--no-build` to `dotnet ef` until the project has been built again, because the tool would not see the new files. To try a migration without touching the development database, apply it to an empty database of your own, for example a second PostgreSQL container with its own volume and port.
+Review the generated migration before using it. A test fails if the model has changes that no migration contains. The API project carries `Microsoft.EntityFrameworkCore.Design` privately (`PrivateAssets="all"`), because the tool needs an executable startup project. The migrations are `InitialIdentityAndPreferences` (ASP.NET Core Identity's full store schema and `UserPreferences`), `AddProjects`, `AddTasks`, `AddTaskPriorityAndDueDate`, `AddWorkflowKeysAndHistory`, `AddTaskCommentsAndStartDate`, `AddProjectTargetDate`, `AddNotes`, `AddNoteAttachments`, `AddUserTimeZone`, `AddTaskAndProjectDateIndexes`, `AddCalendars` and `AddCalendarEvents`. `AddWorkflowKeysAndHistory` rewrites existing task statuses and priorities and assigns keys, and reverting it loses information, so take a backup first. The generated code of the project and task migrations lists an `xmin` column. That is expected: `xmin` is a system column that PostgreSQL gives every row, and the SQL that runs creates no column. After adding a migration, do not pass `--no-build` to `dotnet ef` until the project has been built again, because the tool would not see the new files. To try a migration without touching the development database, apply it to an empty database of your own, for example a second PostgreSQL container with its own volume and port.
 
 ## Accounts and local sign-in
 
@@ -89,8 +89,8 @@ The API listens on `http://localhost:5012` (see `Properties/launchSettings.json`
 | `POST /api/v1/auth/sign-in` | `{ "email", "password" }`. `200`, or `401` with the same answer for a wrong password, an unknown account and a locked account. Rate limited |
 | `POST /api/v1/auth/sign-out` | `204`. Works without a session |
 | `GET /api/v1/me` | The signed-in user: `{ "id", "email" }`. `401` when there is no session |
-| `GET /api/v1/me/preferences` | `{ "theme", "accent", "isSaved" }`. The defaults, with `isSaved: false`, when nothing is saved |
-| `PUT /api/v1/me/preferences` | `{ "theme": "system" \| "light" \| "dark", "accent": "blue" \| "teal" \| "violet" \| "rose" }`. `400` for any other value |
+| `GET /api/v1/me/preferences` | `{ "theme", "accent", "isSaved", "timeZoneId" }`. The defaults, with `isSaved: false`, when nothing is saved |
+| `PUT /api/v1/me/preferences` | `{ "theme": "system" \| "light" \| "dark", "accent": "blue" \| "teal" \| "violet" \| "rose", "timeZoneId" }`. The time zone may be left out, which keeps it. `400` for any other value |
 | `GET /api/v1/projects` | `?status=active\|archived\|all&q=&sort=name\|created\|updated&direction=asc\|desc&page=&pageSize=`. A page of the signed-in user's projects, each with its `progress` |
 | `POST /api/v1/projects` | `{ "name", "description", "keyPrefix", "targetDate" }`. `201`. Without a prefix one is chosen |
 | `GET /api/v1/projects/key-suggestion?name=` | `{ "prefix" }` |
@@ -123,9 +123,19 @@ The API listens on `http://localhost:5012` (see `Properties/launchSettings.json`
 | `GET /api/v1/notes/search` | `?q=&page=&pageSize=`. Matches with folder path and snippet |
 | `POST /api/v1/notes/{id}/attachments` | `multipart/form-data` with one field `file`. `201`, `400`, `404`, `409`, `413` or `429` |
 | `GET`, `DELETE /api/v1/notes/{id}/attachments/{attachmentId}` | The file (`?download=true` saves an image), and its deletion (`204`). `404` when it is not the caller's or not that note's |
+| `GET /api/v1/calendars` | `{ "calendars": [...] }`. The three NEXUS calendars are created on first use |
+| `PUT /api/v1/calendars/{id}` | `{ "isVisible", "colourKey", "sortOrder", "version" }`. `200`, `400`, `404` or `409` |
+| `GET /api/v1/calendar/items?from=&to=` | Instants as `YYYY-MM-DDTHH:mm:ssZ`, at most 93 days apart. `{ "items", "truncated" }` |
+| `POST /api/v1/calendar/events` | `{ "calendarId", "title", "description", "location", "allDay" }`, with `"startDate"` and `"endDate"` (the day after the last) when all-day, and `"startLocal"`, `"endLocal"` (`YYYY-MM-DDTHH:mm`) and `"timeZoneId"` when timed. `201` |
+| `GET /api/v1/calendar/events/{id}` | `200`, or `404` |
+| `PUT /api/v1/calendar/events/{id}` | The fields of `POST` without `calendarId`, and `"version"`. `200`, `400`, `404` or `409` |
+| `POST /api/v1/calendar/events/{id}/reschedule` | The dates or times of `POST`, and `"version"`. `200`, `400`, `404` or `409` |
+| `DELETE /api/v1/calendar/events/{id}?version=` | `204`, `400`, `404` or `409` |
+| `POST /api/v1/tasks/{id}/due-date` | `{ "dueDate", "version" }`. `200`, `400`, `404` or `409` |
+| `POST /api/v1/projects/{id}/target-date` | `{ "targetDate", "version" }`. `200`, `400`, `404` or `409` |
 | `GET /openapi/v1.json` | OpenAPI document. Served in the Development environment only |
 
-Failures are Problem Details. Some carry a `code`: `antiforgery_token_invalid` (`400`), `invalid_credentials` (`401`), `email_already_registered` (`409`), `concurrency_conflict` (`409`), `move_not_allowed` (`409`), `attachment_missing` (`409`, a note refers to a file it does not hold), `attachment_quota_exceeded` (`409`), `file_too_large` (`413`) and `rate_limited` (`429`, with `Retry-After`). The rules for paging, validation, search, due windows and versions are in the [technical architecture](../architecture/TECHNICAL-ARCHITECTURE.md) (section 8).
+Failures are Problem Details. Some carry a `code`: `antiforgery_token_invalid` (`400`), `invalid_credentials` (`401`), `email_already_registered` (`409`), `concurrency_conflict` (`409`), `move_not_allowed` (`409`), `invalid_time_zone` (`400`), `attachment_missing` (`409`, a note refers to a file it does not hold), `attachment_quota_exceeded` (`409`), `file_too_large` (`413`) and `rate_limited` (`429`, with `Retry-After`). The rules for paging, validation, search, due windows and versions are in the [technical architecture](../architecture/TECHNICAL-ARCHITECTURE.md) (section 8).
 
 ## Logging
 
