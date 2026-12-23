@@ -694,6 +694,19 @@
   border-radius: var(--radius);
 }
 
+.cal-google-calendar + .cal-google-calendar {
+  margin-top: var(--space-3);
+}
+
+.cal-google-calendar > .choice + .choice,
+.cal-google-calendar > .muted {
+  margin-left: var(--space-4);
+}
+
+.cal-notices {
+  padding-left: var(--space-4);
+}
+
 .cal-sync-line {
   margin: var(--space-2) 0;
   color: var(--color-text-muted);

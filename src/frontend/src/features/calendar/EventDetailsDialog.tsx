@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { useApiResource } from '../../shared/api/useApiResource';
 import { Button } from '../../shared/ui/Button';
@@ -16,6 +17,8 @@ import {
 import { fullDate, shortDate } from './dates';
 import { entryKey, timeRange } from './entryText';
 import { describeRule } from './recurrence';
+import { settleEvent } from './googleApi';
+import { sendText } from './googleText';
 import { spanOf } from './month';
 
 interface DetailsProps {
@@ -25,6 +28,8 @@ interface DetailsProps {
   onClose: () => void;
   onEdit: (event: CalendarEvent) => void;
   onDelete: (event: CalendarEvent) => void;
+  /** Told after a refused change was sent again or given up. */
+  onSettled: (message: string) => void;
 }
 
 export function EventDetailsDialog({ item, onClose, ...props }: DetailsProps) {
@@ -70,7 +75,15 @@ function Calendar({ calendar }: { calendar: NexusCalendar | undefined }) {
   );
 }
 
-function EventBody({ item, calendar, zone, onEdit, onDelete }: BodyProps) {
+function EventBody({
+  item,
+  calendar,
+  zone,
+  onEdit,
+  onDelete,
+  onSettled,
+}: BodyProps) {
+  const [settling, setSettling] = useState<string | null>(null);
   const { state, reload } = useApiResource(
     `${entryKey(item)}:${item.version}`,
     (signal) => getEvent(item.id, item.occurrenceStart, signal),
@@ -87,6 +100,23 @@ function EventBody({ item, calendar, zone, onEdit, onDelete }: BodyProps) {
     );
   }
   const event = state.value;
+  const fromGoogle = event.origin === 'google';
+
+  async function settle(how: 'retry' | 'discard') {
+    setSettling(how);
+    try {
+      await settleEvent(event.id, how);
+    } catch {
+      setSettling('failed');
+      return;
+    }
+    onSettled(
+      how === 'retry'
+        ? `Sending ${event.title} to Google again.`
+        : `Your change to ${event.title} was given up. It is read from Google again.`,
+    );
+  }
+
   return (
     <>
       <dl className="cal-details">
@@ -100,7 +130,7 @@ function EventBody({ item, calendar, zone, onEdit, onDelete }: BodyProps) {
             </dd>
           </>
         )}
-        {!event.recurrence && event.isRecurring && !item.editable && (
+        {!event.recurrence && event.isRecurring && fromGoogle && (
           <>
             <dt>Repeats</dt>
             <dd>
@@ -125,6 +155,12 @@ function EventBody({ item, calendar, zone, onEdit, onDelete }: BodyProps) {
           </>
         )}
         <Calendar calendar={calendar} />
+        {event.guestCount > 0 && (
+          <>
+            <dt>Guests</dt>
+            <dd>{event.guestCount}</dd>
+          </>
+        )}
         {event.location && (
           <>
             <dt>Location</dt>
@@ -138,22 +174,39 @@ function EventBody({ item, calendar, zone, onEdit, onDelete }: BodyProps) {
           </>
         )}
       </dl>
-      {item.editable ? (
-        <div className="dialog-actions">
-          <Button
-            variant="quiet"
-            className="button--danger"
-            onClick={() => onDelete(event)}
-          >
-            Delete
-          </Button>
-          <Button onClick={() => onEdit(event)}>Edit</Button>
-        </div>
-      ) : (
+      {sendText(event.sync, event.syncError) && (
+        <p className="cal-send" role="status">
+          {sendText(event.sync, event.syncError)}
+        </p>
+      )}
+      {event.sync === 'failed' && (
+        <>
+          {settling === 'failed' && (
+            <FormAlert>That could not be done. Try again.</FormAlert>
+          )}
+          <p className="dialog-actions">
+            <Button
+              variant="quiet"
+              disabled={settling === 'retry' || settling === 'discard'}
+              onClick={() => void settle('discard')}
+            >
+              Give up this change
+            </Button>
+            <Button
+              disabled={settling === 'retry' || settling === 'discard'}
+              onClick={() => void settle('retry')}
+            >
+              Send again
+            </Button>
+          </p>
+        </>
+      )}
+      {fromGoogle && (
         <>
           <p className="muted">
-            This event is from Google Calendar. NEXUS shows it and does not
-            change it.
+            {item.editable
+              ? 'From Google Calendar. Guests and reminders are managed there.'
+              : 'This event is from Google Calendar. NEXUS shows it and does not change it.'}
           </p>
           {event.webLink?.startsWith('https://') && (
             <p className="dialog-actions">
@@ -164,6 +217,18 @@ function EventBody({ item, calendar, zone, onEdit, onDelete }: BodyProps) {
             </p>
           )}
         </>
+      )}
+      {item.editable && (
+        <div className="dialog-actions">
+          <Button
+            variant="quiet"
+            className="button--danger"
+            onClick={() => onDelete(event)}
+          >
+            Delete
+          </Button>
+          <Button onClick={() => onEdit(event)}>Edit</Button>
+        </div>
       )}
     </>
   );

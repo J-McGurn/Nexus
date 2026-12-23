@@ -79,6 +79,8 @@ export function entryName(
     item.status === 'blocked' ? 'blocked' : null,
     item.archived ? 'archived' : null,
     item.editable ? null : 'read only',
+    item.sync === 'pending' ? 'sending to Google' : null,
+    item.sync === 'failed' ? 'not sent to Google' : null,
     calendar.name,
   ]
     .filter(Boolean)

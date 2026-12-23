@@ -98,6 +98,8 @@ export function CalendarEntry({
         <span className="cal-entry-title">{visible.title}</span>
         {item.isRecurring && <Icon name="repeat" />}
         {!item.editable && <Icon name="lock" />}
+        {item.sync === 'pending' && <Icon name="progress" />}
+        {item.sync === 'failed' && <Icon name="warning" />}
       </button>
       {resize && item.editable && !continuesAfter && (
         <span

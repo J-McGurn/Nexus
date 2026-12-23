@@ -24,6 +24,7 @@ const base: CalendarItem = {
   occurrenceStart: null,
   origin: 'nexus',
   editable: true,
+  sync: 'sent',
 };
 
 const timed: CalendarItem = {

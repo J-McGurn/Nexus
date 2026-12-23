@@ -1,6 +1,49 @@
 /** Why an entry of a Google calendar was not changed. */
-export const readOnlyText = (calendarName: string) =>
-  `Google calendar “${calendarName}” is read-only in NEXUS. Make this change in Google Calendar.`;
+export function readOnlyText(calendar: {
+  name: string;
+  canModify: boolean;
+}): string {
+  // A calendar that may be changed holds an event that cannot: a series NEXUS cannot describe, or no connection.
+  return calendar.canModify
+    ? 'This event cannot be changed in NEXUS. Make this change in Google Calendar, or check the connection in Calendar settings.'
+    : `Google calendar “${calendar.name}” is read-only in NEXUS. Make this change in Google Calendar.`;
+}
+
+/** What a notice says. */
+export function noticeText({
+  kind,
+  subject,
+}: {
+  kind: string;
+  subject: string | null;
+}): string {
+  const named = subject ? `“${subject}”` : 'an event';
+  switch (kind) {
+    case 'editReplacedByProvider':
+      return `Your change to ${named} was replaced by a later change in Google Calendar.`;
+    case 'providerChangeReplaced':
+      return `A change in Google Calendar to ${named} was replaced by your later change.`;
+    case 'deleteReplaced':
+      return `A deletion and a change to ${named} crossed. The later one was kept.`;
+    case 'calendarUnavailable':
+      return `Google no longer lists the calendar ${named}. Its events were removed from NEXUS.`;
+    case 'reconnectRequired':
+      return 'Google needs you to connect again.';
+    default:
+      return `Google refused a change to ${named}.`;
+  }
+}
+
+const refusals: Record<string, string> = {
+  calendar_read_only: 'this calendar is read-only',
+};
+
+/** What an event says while, or after, a change has not reached Google. */
+export function sendText(state: string, error: string | null): string | null {
+  if (state === 'pending') return 'Sending to Google';
+  if (state !== 'failed') return null;
+  return `Not sent to Google: ${(error && refusals[error]) || 'Google refused it'}`;
+}
 
 /** How long ago a moment was, roughly: "just now", "5 minutes ago". */
 export function ago(instant: string, now: number): string {

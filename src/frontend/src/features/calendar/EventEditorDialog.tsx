@@ -120,6 +120,17 @@ function Editor({
   );
   const [choosingZone, setChoosingZone] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  // NEXUS calendars that hold events, and Google calendars that NEXUS may change.
+  const choices = calendars.filter(
+    (calendar) =>
+      calendar.kind === 'personal' ||
+      (calendar.kind === 'google' && calendar.isSelected && calendar.canModify),
+  );
+  const inGoogle = calendars.some(
+    (calendar) =>
+      calendar.id === values.calendarId && calendar.kind === 'google',
+  );
+  const guests = target.mode === 'edit' ? target.event.guestCount : 0;
   const dirty = JSON.stringify(values) !== JSON.stringify(initial);
 
   function requestClose() {
@@ -413,6 +424,14 @@ function Editor({
             </FormAlert>
           )}
           {failure.form && <FormAlert>{failure.form}</FormAlert>}
+          {inGoogle && (
+            <p className="muted">
+              This event is saved to NEXUS and then sent to Google Calendar.
+              Google sends nobody a message about it.
+              {guests > 0 &&
+                ` It has ${guests === 1 ? 'one guest' : `${guests} guests`}, who stay on it.`}
+            </p>
+          )}
           <TextField
             name="title"
             label="Title"
@@ -434,13 +453,11 @@ function Editor({
             error={failure.fields.calendarId}
             onChange={(event) => set('calendarId', event.target.value)}
           >
-            {calendars
-              .filter((calendar) => calendar.kind === 'personal')
-              .map((calendar) => (
-                <option key={calendar.id} value={calendar.id}>
-                  {calendar.name}
-                </option>
-              ))}
+            {choices.map((calendar) => (
+              <option key={calendar.id} value={calendar.id}>
+                {calendar.name}
+              </option>
+            ))}
           </SelectField>
           <Checkbox
             name="allDay"

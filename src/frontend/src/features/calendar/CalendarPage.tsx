@@ -51,8 +51,8 @@ import {
 } from './dates';
 import { moveEntry, resizeEntry, type Change, type Outcome } from './dragModel';
 import { entryKey, timeRange } from './entryText';
-import { getGoogleStatus } from './googleApi';
-import { readOnlyText } from './googleText';
+import { dismissNotice, getGoogleStatus, listNotices } from './googleApi';
+import { noticeText, readOnlyText } from './googleText';
 import { EventDetailsDialog } from './EventDetailsDialog';
 import { newValues, type EditorTarget } from './editorValues';
 import { EventEditorDialog } from './EventEditorDialog';
@@ -221,6 +221,23 @@ function Workspace({
     };
   }, [connected, refreshItems, refreshGoogle]);
 
+  // While a change is on its way to Google it is looked for again shortly, which also brings its new version.
+  const sending = data?.items.some((item) => item.sync === 'pending') ?? false;
+  useEffect(() => {
+    if (!sending) return;
+    const timer = window.setInterval(refreshItems, 3000);
+    return () => window.clearInterval(timer);
+  }, [sending, refreshItems]);
+
+  // The newest thing the sync did that the user has not yet dismissed. It is asked for again after each sync.
+  const notices = useApiResource(
+    `calendar-notices:${googleStatus?.lastSyncUtc ?? ''}:${String(sending)}`,
+    listNotices,
+  );
+  const notice = (
+    notices.state.kind === 'success' ? notices.state.value : notices.lastValue
+  )?.[0];
+
   const [message, setMessage] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(memory.showArchived);
@@ -350,7 +367,7 @@ function Workspace({
 
   function perform(outcome: Outcome, original: CalendarItem) {
     if (!original.editable) {
-      refuse(readOnlyText(calendars.get(original.calendarId)!.name));
+      refuse(readOnlyText(calendars.get(original.calendarId)!));
       return;
     }
     if (!outcome) return;
@@ -409,7 +426,7 @@ function Workspace({
     event.preventDefault();
     event.stopPropagation();
     if (!item.editable) {
-      refuse(readOnlyText(calendars.get(item.calendarId)!.name));
+      refuse(readOnlyText(calendars.get(item.calendarId)!));
       return;
     }
     const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
@@ -485,7 +502,7 @@ function Workspace({
   function onDragMove(event: DragMoveEvent) {
     const source = event.active.data.current as DragData | undefined;
     if (source && !source.item.editable) {
-      setDragLabel(readOnlyText(calendars.get(source.item.calendarId)!.name));
+      setDragLabel(readOnlyText(calendars.get(source.item.calendarId)!));
       return;
     }
     const outcome = outcomeOfDrag(event);
@@ -647,6 +664,23 @@ function Workspace({
           </FormAlert>
         )}
         <StaleNotice message={items.refreshError} onRetry={items.refresh} />
+        {notice && (
+          <FormAlert>
+            <p>{noticeText(notice)}</p>
+            <Button
+              variant="quiet"
+              onClick={() => {
+                void dismissNotice(notice.id).then(
+                  notices.refresh,
+                  notices.refresh,
+                );
+              }}
+            >
+              Dismiss notice
+            </Button>{' '}
+            <Link to="/calendar/settings">All notices</Link>
+          </FormAlert>
+        )}
         {data?.truncated && (
           <FormAlert>
             There is more in this period than can be shown. Choose a shorter
@@ -707,6 +741,11 @@ function Workspace({
         onEdit={(event) => {
           setDetails(null);
           setEditor({ mode: 'edit', event });
+        }}
+        onSettled={(text) => {
+          setDetails(null);
+          announce(text);
+          items.refresh();
         }}
         onDelete={(event) => {
           setDeletion({ pending: false, error: null });
@@ -769,6 +808,8 @@ function Workspace({
           {deleting?.scope
             ? `${scopeNames[deleting.scope]} of “${deleting.event.title}” will be deleted.`
             : `“${deleting?.event.title}” will be deleted.`}{' '}
+          {deleting?.event.origin === 'google' &&
+            'It will be deleted in Google Calendar too. '}
           This cannot be undone.
         </p>
       </ConfirmDialog>

@@ -10,15 +10,23 @@ import { LoadingState } from '../../shared/ui/LoadingState';
 import {
   completeGoogleAuthorisation,
   disconnectGoogle,
+  dismissNotice,
   getGoogleStatus,
   listGoogleCalendars,
+  listNotices,
   selectGoogleCalendar,
   startGoogleAuthorisation,
   syncGoogleNow,
   type GoogleCalendar,
   type GoogleStatus,
 } from './googleApi';
-import { ago, goToGoogle, readReturn, syncProblem } from './googleText';
+import {
+  ago,
+  goToGoogle,
+  noticeText,
+  readReturn,
+  syncProblem,
+} from './googleText';
 
 const reason = (error: unknown) =>
   error instanceof ApiError
@@ -132,8 +140,10 @@ function Privacy() {
   return (
     <p className="muted">
       NEXUS reads the list of your Google calendars and the events of those you
-      choose. It does not change anything in Google, and it never sees your
-      Google password. Disconnecting removes what was read from NEXUS.
+      choose. It changes an event in Google only when you change it here, in a
+      calendar you let it change, and Google sends nobody a message about it.
+      NEXUS keeps how many guests an event has, not who they are, and never sees
+      your Google password. Disconnecting removes what was read from NEXUS.
     </p>
   );
 }
@@ -235,6 +245,7 @@ function Connected({
         onMessage={onMessage}
         onProblem={onProblem}
       />
+      <Notices lastSync={status.lastSyncUtc} onProblem={onProblem} />
       <Privacy />
       <Button
         variant="quiet"
@@ -260,6 +271,13 @@ function Connected({
           NEXUS will stop syncing and remove your Google events from this
           calendar. Your Google calendars and their events are not changed.
         </p>
+        {status.unsentChanges > 0 && (
+          <p>
+            {status.unsentChanges === 1
+              ? 'One change made here has not been sent to Google, and will be lost.'
+              : `${status.unsentChanges} changes made here have not been sent to Google, and will be lost.`}
+          </p>
+        )}
       </ConfirmDialog>
     </>
   );
@@ -290,15 +308,15 @@ function Calendars({
       ? calendars.state.value
       : calendars.lastValue;
 
-  async function choose(calendar: GoogleCalendar, selected: boolean) {
+  async function change(
+    calendar: GoogleCalendar,
+    values: { isSelected?: boolean; canModify?: boolean },
+    said: string,
+  ) {
     setPending(calendar.calendarId);
     try {
-      await selectGoogleCalendar(calendar, selected);
-      onMessage(
-        selected
-          ? `${calendar.name} will be shown. Its events arrive with the next sync.`
-          : `${calendar.name} is no longer shown.`,
-      );
+      await selectGoogleCalendar(calendar, values);
+      onMessage(said);
     } catch (error) {
       onProblem(reason(error));
     }
@@ -322,15 +340,86 @@ function Calendars({
     <fieldset className="cal-google-calendars">
       <legend>Calendars to show</legend>
       {list.map((calendar) => (
-        <Checkbox
-          key={calendar.calendarId}
-          label={calendar.name}
-          hint={hintFor(calendar)}
-          checked={calendar.isSelected}
-          disabled={pending !== null}
-          onChange={(event) => void choose(calendar, event.target.checked)}
-        />
+        <div key={calendar.calendarId} className="cal-google-calendar">
+          <Checkbox
+            label={calendar.name}
+            hint={hintFor(calendar)}
+            checked={calendar.isSelected}
+            disabled={pending !== null}
+            onChange={(event) =>
+              void change(
+                calendar,
+                { isSelected: event.target.checked },
+                event.target.checked
+                  ? `${calendar.name} will be shown. Its events arrive with the next sync.`
+                  : `${calendar.name} is no longer shown.`,
+              )
+            }
+          />
+          {calendar.isSelected &&
+            (['owner', 'writer', 'writerWithoutPrivateAccess'].includes(
+              calendar.accessRole,
+            ) ? (
+              <Checkbox
+                label={`Let NEXUS change events in ${calendar.name}`}
+                checked={calendar.canModify}
+                disabled={pending !== null}
+                onChange={(event) =>
+                  void change(
+                    calendar,
+                    { canModify: event.target.checked },
+                    event.target.checked
+                      ? `NEXUS can now change events in ${calendar.name}.`
+                      : `${calendar.name} is now read only in NEXUS.`,
+                  )
+                }
+              />
+            ) : (
+              <p className="muted">
+                Read only: you cannot change it in Google.
+              </p>
+            ))}
+        </div>
       ))}
     </fieldset>
+  );
+}
+
+function Notices({
+  lastSync,
+  onProblem,
+}: {
+  lastSync: string | null;
+  onProblem: (text: string) => void;
+}) {
+  const notices = useApiResource(`google-notices:${lastSync}`, listNotices);
+  const list =
+    notices.state.kind === 'success' ? notices.state.value : notices.lastValue;
+  if (!list?.length) return null;
+
+  async function dismiss(id: string) {
+    try {
+      await dismissNotice(id);
+    } catch (error) {
+      onProblem(reason(error));
+    }
+    notices.refresh();
+  }
+
+  return (
+    <>
+      <h3>Notices</h3>
+      <ul className="cal-notices">
+        {list.map((notice) => (
+          <li key={notice.id}>
+            <span>{noticeText(notice)}</span>
+            <Button variant="quiet" onClick={() => void dismiss(notice.id)}>
+              Dismiss
+              <span className="visually-hidden">: {noticeText(notice)}</span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

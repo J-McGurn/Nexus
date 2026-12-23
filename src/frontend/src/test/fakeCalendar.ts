@@ -21,6 +21,7 @@ export interface FakeCalendarRecord {
   sortOrder: number;
   version: string;
   isSelected: boolean;
+  canModify: boolean;
 }
 
 export interface FakeEvent {
@@ -42,6 +43,9 @@ export interface FakeEvent {
   /** Set for an event mirrored from Google, which cannot be changed. */
   origin?: 'google';
   webLink?: string | null;
+  guestCount?: number;
+  sync?: 'sent' | 'pending' | 'failed';
+  syncError?: string | null;
 }
 
 /** The connection to Google as the fake API answers it. It is not set up unless a test says so. */
@@ -51,6 +55,14 @@ export interface FakeGoogle {
   accountLabel: string | null;
   lastSyncUtc: string | null;
   lastError: string | null;
+  unsentChanges: number;
+}
+
+export interface FakeNotice {
+  id: string;
+  kind: string;
+  subject: string | null;
+  createdUtc: string;
 }
 
 /** An occurrence of a series that was changed or deleted on its own. */
@@ -103,7 +115,9 @@ export class FakeCalendar {
     accountLabel: null,
     lastSyncUtc: null,
     lastError: null,
+    unsentChanges: 0,
   };
+  notices: FakeNotice[] = [];
   /** The requests to the Google routes, as their method, path and body. */
   googleRequests: string[] = [];
   private sequence = 0;
@@ -145,6 +159,7 @@ export class FakeCalendar {
           sortOrder,
           version: this.nextVersion(),
           isSelected: true,
+          canModify: kind === 'personal',
         }),
       );
     }
@@ -160,6 +175,7 @@ export class FakeCalendar {
       accountLabel: 'owner@example.test',
       lastSyncUtc: new Date(Date.now() - 5 * 60_000).toISOString(),
       lastError: null,
+      unsentChanges: 0,
     };
     return names.map((name, index) => {
       const calendar: FakeCalendarRecord = {
@@ -172,6 +188,7 @@ export class FakeCalendar {
         sortOrder: 3 + index,
         version: this.nextVersion(),
         isSelected: false,
+        canModify: false,
       };
       this.calendars.push(calendar);
       return calendar;
@@ -199,6 +216,7 @@ export class FakeCalendar {
       syncError: null,
       lastSyncUtc: null,
       version: calendar.version,
+      canModify: calendar.canModify,
     });
     if (route === '') return jsonResponse(this.google);
     if (route === 'authorisations') {
@@ -226,7 +244,12 @@ export class FakeCalendar {
       );
       if (!calendar) return notFound();
       if (body.version !== calendar.version) return conflict();
-      calendar.isSelected = body.isSelected === true;
+      if (typeof body.isSelected === 'boolean') {
+        calendar.isSelected = body.isSelected;
+      }
+      if (typeof body.canModify === 'boolean') {
+        calendar.canModify = body.canModify;
+      }
       calendar.version = this.nextVersion();
       return jsonResponse(listed(calendar));
     }
@@ -302,6 +325,19 @@ export class FakeCalendar {
         version: this.nextVersion(),
       });
       return jsonResponse(this.response(calendar));
+    }
+    if (resource === 'notices') {
+      if (!id) return jsonResponse({ notices: this.notices });
+      this.notices = this.notices.filter((notice) => notice.id !== id);
+      return new Response(null, { status: 204 });
+    }
+    if (resource === 'events' && (action === 'retry' || action === 'discard')) {
+      this.googleRequests.push(`${method} events/${action}`);
+      const found = this.events.find((candidate) => candidate.id === id);
+      if (!found) return notFound();
+      found.sync = action === 'retry' ? 'pending' : 'sent';
+      found.syncError = null;
+      return new Response(null, { status: 204 });
     }
     if (resource === 'google') {
       return this.handleGoogle(
@@ -619,6 +655,9 @@ export class FakeCalendar {
       endUtc: shown.allDay ? null : instant(shown.endLocal!, shown.timeZoneId!),
       origin: shown.origin ?? 'nexus',
       webLink: shown.webLink ?? null,
+      guestCount: shown.guestCount ?? 0,
+      sync: shown.sync ?? 'sent',
+      syncError: shown.syncError ?? null,
       createdUtc: '2026-12-01T00:00:00Z',
       updatedUtc: '2026-12-01T00:00:00Z',
       warnings: [],
@@ -689,6 +728,7 @@ export class FakeCalendar {
       occurrenceStart: null as string | null,
       origin: 'nexus',
       editable: true,
+      sync: 'sent',
     };
 
     const events = this.occurrences(owner, addDays(toDay, 1))
@@ -715,7 +755,13 @@ export class FakeCalendar {
         isException: event.isException,
         occurrenceStart: event.occurrenceStart,
         origin: event.origin,
-        editable: event.origin !== 'google',
+        editable:
+          event.origin !== 'google' ||
+          this.calendars.some(
+            (calendar) =>
+              calendar.id === event.calendarId && calendar.canModify,
+          ),
+        sync: event.sync,
       }));
     const tasks = this.modules.tasks
       .filter(

@@ -36,10 +36,16 @@ export interface NexusCalendar {
   version: string;
   /** False for a calendar of a connected account that was not chosen to be shown. */
   isSelected: boolean;
+  /** For a calendar of a connected account: whether NEXUS may change its events. */
+  canModify: boolean;
 }
 
 export const origins = ['nexus', 'google'] as const;
 export type Origin = (typeof origins)[number];
+
+/** Whether a change to a provider's event has reached it. */
+export const sendStates = ['sent', 'pending', 'failed'] as const;
+export type SendState = (typeof sendStates)[number];
 
 export const frequencies = ['daily', 'weekly', 'monthly', 'yearly'] as const;
 export type Frequency = (typeof frequencies)[number];
@@ -115,6 +121,7 @@ export interface CalendarItem {
   origin: Origin;
   /** Whether NEXUS can change it. */
   editable: boolean;
+  sync: SendState;
 }
 
 export interface CalendarItems {
@@ -144,6 +151,11 @@ export interface CalendarEvent {
   origin: Origin;
   /** The provider's page for a mirrored event. */
   webLink: string | null;
+  /** How many guests Google says it has. Who they are is not kept. */
+  guestCount: number;
+  sync: SendState;
+  /** Why Google refused a change. */
+  syncError: string | null;
 }
 
 /**
@@ -204,6 +216,7 @@ export function parseCalendar(body: unknown): NexusCalendar {
     sortOrder: value.sortOrder,
     version: asString(value.version),
     isSelected: asBoolean(value.isSelected),
+    canModify: asBoolean(value.canModify),
   };
 }
 
@@ -231,6 +244,7 @@ export function parseItem(body: unknown): CalendarItem {
     occurrenceStart: asNullableString(value.occurrenceStart),
     origin: asOneOf(value.origin, origins),
     editable: asBoolean(value.editable),
+    sync: asOneOf(value.sync, sendStates),
   };
 }
 
@@ -253,6 +267,9 @@ function parseRecurrence(body: unknown): Recurrence {
 
 export function parseEvent(body: unknown): CalendarEvent {
   const value = asRecord(body);
+  if (typeof value.guestCount !== 'number') {
+    throw new Error('A count is missing.');
+  }
   return {
     id: asString(value.id),
     calendarId: asString(value.calendarId),
@@ -275,6 +292,9 @@ export function parseEvent(body: unknown): CalendarEvent {
       value.recurrence === null ? null : parseRecurrence(value.recurrence),
     origin: asOneOf(value.origin, origins),
     webLink: asNullableString(value.webLink),
+    guestCount: value.guestCount,
+    sync: asOneOf(value.sync, sendStates),
+    syncError: asNullableString(value.syncError),
   };
 }
 

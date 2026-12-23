@@ -211,9 +211,7 @@ describe('Google on the calendar', () => {
 
     const sidebar = screen.getByRole('complementary', { name: 'Calendars' });
     expect(
-      await within(sidebar).findByRole('heading', {
-        name: 'Google (read only)',
-      }),
+      await within(sidebar).findByRole('heading', { name: 'Google' }),
     ).toBeInTheDocument();
     expect(
       within(sidebar).getByRole('checkbox', { name: 'Work' }),
@@ -275,6 +273,149 @@ describe('Google on the calendar', () => {
         name: 'Google needs you to reconnect',
       }),
     ).toHaveAttribute('href', '/calendar/settings');
+  });
+});
+
+describe('changing Google events', () => {
+  async function open(path = `/calendar?view=week&date=${today}`) {
+    const user = userEvent.setup();
+    renderApp(path);
+    await screen.findByRole('grid');
+    return user;
+  }
+  const findEntry = (title: string) =>
+    screen.findByRole('button', { name: new RegExp(`${title},`) });
+
+  /** As connected, with the chosen calendar one that NEXUS may change. */
+  function writable(api: FakeApi) {
+    const found = connected(api);
+    found.work.canModify = true;
+    return found;
+  }
+
+  it('lets the user say which calendars NEXUS may change', async () => {
+    const api = setUp();
+    const { work } = connected(api);
+    const user = await openSettings();
+
+    await user.click(
+      await screen.findByRole('checkbox', {
+        name: 'Let NEXUS change events in Work',
+      }),
+    );
+
+    expect(
+      await screen.findByText('NEXUS can now change events in Work.'),
+    ).toBeInTheDocument();
+    expect(work.canModify).toBe(true);
+    expect(work.isSelected).toBe(true);
+  });
+
+  it('creates an event in a changeable Google calendar, saying where it goes', async () => {
+    const api = setUp();
+    const { work } = writable(api);
+    const user = await open();
+
+    await user.click(screen.getByRole('button', { name: 'Create event' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New event' });
+    const calendar = within(dialog).getByLabelText('Calendar');
+    expect(
+      within(calendar)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['NEXUS Personal', 'Work']);
+    await user.selectOptions(calendar, work.id);
+
+    expect(dialog).toHaveTextContent(/then sent to Google Calendar/);
+    await expectNoAccessibilityViolations();
+  });
+
+  it('can edit and delete an event there, and says the deletion reaches Google', async () => {
+    const api = setUp();
+    const { meeting } = writable(api);
+    meeting.guestCount = 3;
+    const user = await open();
+
+    await user.click(await findEntry('Supplier call'));
+    const details = screen.getByRole('dialog', { name: 'Supplier call' });
+    expect(await within(details).findByText('Guests')).toBeInTheDocument();
+    expect(within(details).getByText('3')).toBeInTheDocument();
+    expect(
+      within(details).getByRole('button', { name: 'Edit' }),
+    ).toBeInTheDocument();
+    await user.click(within(details).getByRole('button', { name: 'Delete' }));
+
+    expect(
+      screen.getByRole('dialog', { name: 'Delete event?' }),
+    ).toHaveTextContent('It will be deleted in Google Calendar too.');
+  });
+
+  it('marks what is on its way and what was refused, which can be sent again', async () => {
+    const api = setUp();
+    const { meeting } = writable(api);
+    meeting.sync = 'failed';
+    meeting.syncError = 'calendar_read_only';
+    const user = await open();
+
+    const entry = await findEntry('Supplier call');
+    expect(entry).toHaveAccessibleName(/not sent to Google/);
+    await user.click(entry);
+    const details = screen.getByRole('dialog', { name: 'Supplier call' });
+    expect(
+      await within(details).findByText(
+        'Not sent to Google: this calendar is read-only',
+      ),
+    ).toBeInTheDocument();
+    await expectNoAccessibilityViolations();
+    await user.click(
+      within(details).getByRole('button', { name: 'Send again' }),
+    );
+
+    expect(await findEntry('Supplier call')).toHaveAccessibleName(
+      /sending to Google/,
+    );
+    expect(api.calendar.googleRequests).toContain('POST events/retry');
+  });
+
+  it('shows the newest notice until it is dismissed', async () => {
+    const api = setUp();
+    writable(api);
+    api.calendar.notices = [
+      {
+        id: 'n1',
+        kind: 'editReplacedByProvider',
+        subject: 'Supplier call',
+        createdUtc: `${today}T09:00:00Z`,
+      },
+    ];
+    const user = await open();
+
+    expect(
+      await screen.findByText(
+        'Your change to “Supplier call” was replaced by a later change in Google Calendar.',
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Dismiss notice' }));
+
+    await waitFor(() =>
+      expect(screen.queryByText(/was replaced by a later change/)).toBeNull(),
+    );
+    expect(api.calendar.notices).toHaveLength(0);
+  });
+
+  it('says before disconnecting that unsent changes will be lost', async () => {
+    const api = setUp();
+    writable(api);
+    api.calendar.google.unsentChanges = 2;
+    const user = await openSettings();
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Disconnect Google' }),
+    );
+
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '2 changes made here have not been sent to Google',
+    );
   });
 });
 

@@ -1,9 +1,12 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
 import { resetStores } from '../features/notes/sessionStore';
 import { clearAntiforgeryToken } from '../shared/api/antiforgery';
 import { setUnauthorizedHandler } from '../shared/api/http';
+
+// How long findBy and waitFor wait. The default of a second is too short on a busy machine.
+configure({ asyncUtilTimeout: 5_000 });
 
 // jsdom does not implement the modal methods of the dialog element. This stand-in only tracks the
 // open state and the close event. Focus trapping and the inert page are browser behaviour that

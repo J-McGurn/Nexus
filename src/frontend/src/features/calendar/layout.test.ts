@@ -31,6 +31,7 @@ function item(values: Partial<CalendarItem>): CalendarItem {
     occurrenceStart: null,
     origin: 'nexus',
     editable: true,
+    sync: 'sent',
     ...values,
   };
 }

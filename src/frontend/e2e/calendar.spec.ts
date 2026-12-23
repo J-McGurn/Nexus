@@ -354,9 +354,7 @@ test('shows a Google event as read only and says so when it is dragged', async (
   });
   await page.goto('/calendar?view=week&date=2026-12-23');
 
-  await expect(
-    page.getByRole('heading', { name: 'Google (read only)' }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Google' })).toBeVisible();
   await expect(page.locator('.cal-resize')).toHaveCount(0);
   const start = await centre(entry(page, 'Supplier call'));
   await page.mouse.move(start.x, start.y);
@@ -370,4 +368,37 @@ test('shows a Google event as read only and says so when it is dragged', async (
   await expect(page.getByRole('alert')).toContainText('read-only in NEXUS');
   expect(event.startLocal).toBe('2026-12-23T11:00');
   expect(await accessibilityViolations(page)).toEqual([]);
+});
+
+test('changes a Google event where the calendar may be changed, and deletes it', async ({
+  page,
+}) => {
+  const calendar = await stubCalendar(page);
+  const [work] = calendar.connectGoogle(me, 'Work');
+  work!.isSelected = true;
+  work!.canModify = true;
+  const event = calendar.addEvent(me, {
+    title: 'Supplier call',
+    calendarId: work!.id,
+    startLocal: '2026-12-23T11:00',
+    endLocal: '2026-12-23T12:00',
+    origin: 'google',
+  });
+  await page.goto('/calendar?view=week&date=2026-12-23');
+
+  const start = await centre(entry(page, 'Supplier call'));
+  await drag(page, start, { x: start.x, y: start.y + 48 });
+  await expect.poll(() => event.startLocal).toBe('2026-12-23T12:00');
+
+  await entry(page, 'Supplier call').click();
+  const details = page.getByRole('dialog', { name: 'Supplier call' });
+  await expect(details.getByRole('button', { name: 'Edit' })).toBeVisible();
+  expect(await accessibilityViolations(page)).toEqual([]);
+  await details.getByRole('button', { name: 'Delete' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Delete event?' });
+  await expect(confirm).toContainText(
+    'It will be deleted in Google Calendar too.',
+  );
+  await confirm.getByRole('button', { name: 'Delete event' }).click();
+  await expect(entry(page, 'Supplier call')).toBeHidden();
 });

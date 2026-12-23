@@ -65,7 +65,7 @@ export function CalendarSidebar({
       />
       {google && google.state !== 'none' && (
         <>
-          <h2 className="cal-sidebar-heading">Google (read only)</h2>
+          <h2 className="cal-sidebar-heading">Google</h2>
           <CalendarList
             calendars={calendars.filter(
               (calendar) => calendar.kind === 'google' && calendar.isSelected,
@@ -115,6 +115,11 @@ function CalendarList({
         <li key={calendar.id} className={`cal-colour-${calendar.colourKey}`}>
           <Checkbox
             label={calendar.name}
+            hint={
+              calendar.kind === 'google' && !calendar.canModify
+                ? 'Read only'
+                : undefined
+            }
             checked={calendar.isVisible}
             onChange={(event) => onVisible(calendar.id, event.target.checked)}
           />
