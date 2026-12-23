@@ -215,7 +215,7 @@ public static class CalendarEndpoints
         if (target.Scope is null)
         {
             var existing = await service.GetEventAsync(id, null, cancellationToken);
-            if (existing is ServiceResult<EventModel>.Ok { Value.Rule: not null })
+            if (existing is ServiceResult<EventModel>.Ok { Value: { IsRecurring: true, Origin: EventOrigin.Nexus } })
             {
                 errors.Add("scope", CalendarRules.ScopeRequiredMessage);
                 return TypedResults.ValidationProblem(errors.ToDictionary());

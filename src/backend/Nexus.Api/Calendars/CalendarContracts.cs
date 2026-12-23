@@ -53,10 +53,20 @@ public sealed record RescheduleEventRequest(
     string? StartDate, string? EndDate, string? StartLocal, string? EndLocal, string? TimeZoneId, string? Version);
 
 public sealed record CalendarResponse(
-    Guid Id, string Kind, string Name, string ColourKey, bool IsVisible, int SortOrder, string Version)
+    Guid Id,
+    string Kind,
+    string Name,
+    string ColourKey,
+    bool IsVisible,
+    int SortOrder,
+    string Version,
+    bool IsSelected,
+    bool CanModify,
+    string? AccessRole)
 {
     public static CalendarResponse From(CalendarModel model) =>
-        new(model.Id, EnumNames<CalendarKind>.Name(model.Kind), model.Name, model.ColourKey, model.IsVisible, model.SortOrder, model.Version);
+        new(model.Id, EnumNames<CalendarKind>.Name(model.Kind), model.Name, model.ColourKey, model.IsVisible,
+            model.SortOrder, model.Version, model.IsSelected, model.CanModify, model.AccessRole);
 }
 
 public sealed record CalendarListResponse(IReadOnlyList<CalendarResponse> Calendars);
@@ -114,7 +124,8 @@ public sealed record EventResponse(
     bool IsRecurring,
     bool IsException,
     string? OccurrenceStart,
-    RecurrenceResponse? Recurrence)
+    RecurrenceResponse? Recurrence,
+    string? WebLink)
 {
     public const string NonexistentLocalTimeWarning = "nonexistent_local_time";
 
@@ -140,10 +151,11 @@ public sealed record EventResponse(
             model.UpdatedUtc,
             model.Version,
             model.Adjustments.Contains(LocalTimeAdjustment.Skipped) ? [NonexistentLocalTimeWarning] : [],
-            model.Rule is not null,
+            model.IsRecurring || model.Rule is not null,
             model.IsException,
             model.OccurrenceStart?.ToString(LocalTimeFormat, CultureInfo.InvariantCulture),
-            model.Rule is { } rule ? RecurrenceResponse.From(rule) : null);
+            model.Rule is { } rule ? RecurrenceResponse.From(rule) : null,
+            model.WebLink);
 }
 
 public sealed record ResetOccurrenceResponse(string OccurrenceStart, string Title, bool Deleted);
@@ -180,8 +192,13 @@ public sealed record CalendarItemResponse(
     bool Archived,
     bool IsRecurring,
     bool IsException,
-    string? OccurrenceStart)
+    string? OccurrenceStart,
+    string Origin,
+    bool Editable)
 {
+    /// <summary>The status of a mirrored series whose rule cannot be expanded.</summary>
+    public const string NotExpandableStatus = "series_not_expandable";
+
     public static CalendarItemResponse From(CalendarItem item) =>
         new(
             EnumNames<CalendarItemKind>.Name(item.Kind),
@@ -196,13 +213,16 @@ public sealed record CalendarItemResponse(
             item.TimeZoneId,
             item.Version,
             item.Key,
-            item.TaskStatus is { } status ? EnumNames<TaskItemStatus>.Name(status) : null,
+            item.NotExpandable ? NotExpandableStatus
+                : item.TaskStatus is { } status ? EnumNames<TaskItemStatus>.Name(status) : null,
             item.Completed,
             item.Overdue,
             item.Archived,
             item.IsRecurring,
             item.IsException,
-            item.OccurrenceStart?.ToString(EventResponse.LocalTimeFormat, CultureInfo.InvariantCulture));
+            item.OccurrenceStart?.ToString(EventResponse.LocalTimeFormat, CultureInfo.InvariantCulture),
+            EnumNames<EventOrigin>.Name(item.Origin),
+            item.Editable);
 }
 
 public sealed record CalendarItemsResponse(IReadOnlyList<CalendarItemResponse> Items, bool Truncated)

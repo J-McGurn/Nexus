@@ -95,10 +95,12 @@ public sealed class ModuleConventionTests
         Assert.Equal(
             [
                 "DELETE /api/v1/calendar/events/{id:guid}", "GET /api/v1/calendar/events/{id:guid}",
-                "GET /api/v1/calendar/google", "GET /api/v1/calendar/google/callback", "GET /api/v1/calendar/items",
+                "GET /api/v1/calendar/google", "GET /api/v1/calendar/google/calendars",
+                "GET /api/v1/calendar/google/callback", "GET /api/v1/calendar/items",
                 "GET /api/v1/calendars", "POST /api/v1/calendar/events",
                 "POST /api/v1/calendar/events/{id:guid}/reschedule", "POST /api/v1/calendar/google/authorisations",
                 "POST /api/v1/calendar/google/authorisations/complete", "PUT /api/v1/calendar/events/{id:guid}",
+                "PUT /api/v1/calendar/google/calendars/{calendarId:guid}",
                 "PUT /api/v1/calendars/{id:guid}",
             ],
             routes);

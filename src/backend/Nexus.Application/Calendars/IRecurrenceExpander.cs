@@ -14,4 +14,11 @@ public interface IRecurrenceExpander
     /// </summary>
     /// <param name="from">Days before this one are left out.</param>
     IEnumerable<DateOnly> Days(RecurrenceRule rule, DateOnly start, DateOnly last, DateOnly? from = null);
+
+    /// <summary>
+    /// The days, from the start through <paramref name="last"/>, of a rule written by a provider, which may use any
+    /// part of RFC 5545 that falls on dates. Its <c>UNTIL</c> is left to the caller. The start is always among them,
+    /// as RFC 5545 has it. Null when the rule cannot be expanded.
+    /// </summary>
+    IReadOnlyList<DateOnly>? ProviderDays(string rule, DateOnly start, DateOnly last);
 }

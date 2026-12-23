@@ -54,6 +54,8 @@ public static class DependencyInjection
         services.AddScoped<ICalendarService, CalendarService>();
         services.AddSingleton<ITokenProtector, AesGcmTokenProtector>();
         services.AddScoped<IGoogleConnectionService, GoogleConnectionService>();
+        services.AddScoped<IGoogleCalendarSelection, GoogleCalendarSelection>();
+        services.AddScoped<ICalendarSyncEngine, GoogleSyncEngine>();
 
         services.AddHealthChecks()
             .AddDbContextCheck<NexusDbContext>(DatabaseHealthCheckName, customTestQuery: CheckDatabaseAsync);

@@ -17,6 +17,9 @@ public static class CalendarRules
 
     public const string InvalidCalendarMessage = "Choose one of your calendars.";
     public const string CalendarHoldsNoEventsMessage = "Events cannot be added to this calendar.";
+    public const string ReadOnlyCode = "calendar_read_only";
+    public const string ReadOnlyMessage =
+        "NEXUS shows Google events and does not change them. Make this change in Google Calendar.";
     public const string InvalidTimeZoneMessage = "The time zone must be an IANA name, such as Europe/London.";
     public const string EndNotAfterStartMessage = "The end must be after the start.";
     public const string ScopeRequiredMessage = "Say which occurrences to change: occurrence, following or series.";

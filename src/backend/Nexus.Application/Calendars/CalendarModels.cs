@@ -4,7 +4,15 @@ using Nexus.Domain.Tasks;
 namespace Nexus.Application.Calendars;
 
 public sealed record CalendarModel(
-    Guid Id, CalendarKind Kind, string Name, string ColourKey, bool IsVisible, int SortOrder, string Version);
+    Guid Id, CalendarKind Kind, string Name, string ColourKey, bool IsVisible, int SortOrder, string Version)
+{
+    public bool IsSelected { get; init; } = true;
+
+    /// <summary>Whether the calendar's provider would let its events be changed.</summary>
+    public bool CanModify { get; init; }
+
+    public string? AccessRole { get; init; }
+}
 
 public sealed record UpdateCalendarCommand(bool? IsVisible, string? ColourKey, int? SortOrder, string? Version);
 
@@ -109,6 +117,12 @@ public sealed record EventModel(
     /// <summary>Whether the occurrence was changed on its own.</summary>
     public bool IsException { get; init; }
 
+    /// <summary>The provider's page for a mirrored event.</summary>
+    public string? WebLink { get; init; }
+
+    /// <summary>The event repeats. A mirrored series may follow a rule that <see cref="Rule"/> cannot describe.</summary>
+    public bool IsRecurring { get; init; }
+
     /// <summary>The occurrences that a change to a series reset, in order.</summary>
     public IReadOnlyList<ResetOccurrence> Reset { get; init; } = [];
 }
@@ -152,6 +166,14 @@ public sealed record CalendarItem(
     public bool Archived { get; init; }
 
     public bool IsRecurring { get; init; }
+
+    public EventOrigin Origin { get; init; }
+
+    /// <summary>Whether NEXUS can change the entry.</summary>
+    public bool Editable { get; init; } = true;
+
+    /// <summary>A mirrored series whose rule cannot be expanded: its first occurrence alone is shown.</summary>
+    public bool NotExpandable { get; init; }
 
     /// <summary>An occurrence that was changed on its own.</summary>
     public bool IsException { get; init; }

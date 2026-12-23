@@ -101,28 +101,4 @@ public sealed class CalendarAccount : IOwnedByUser
         RefreshTokenNonce = refreshToken.Nonce;
         TokenKeyId = refreshToken.KeyId;
     }
-
-    public void Synced(DateTimeOffset now, DateTimeOffset next)
-    {
-        LastSuccessfulSyncUtc = now;
-        LastErrorCode = null;
-        LastErrorUtc = null;
-        NextSyncUtc = next;
-    }
-
-    public void Failed(string code, DateTimeOffset now, DateTimeOffset next)
-    {
-        LastErrorCode = code.Length > ErrorCodeMaxLength ? code[..ErrorCodeMaxLength] : code;
-        LastErrorUtc = now;
-        NextSyncUtc = next;
-    }
-
-    public void NeedsReconnection(string code, DateTimeOffset now)
-    {
-        Status = CalendarAccountStatus.NeedsReconnection;
-        LastErrorCode = code;
-        LastErrorUtc = now;
-    }
-
-    public void RequestSync(DateTimeOffset now) => NextSyncUtc = now;
 }

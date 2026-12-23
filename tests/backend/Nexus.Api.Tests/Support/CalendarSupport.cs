@@ -2,7 +2,17 @@ using System.Net;
 
 namespace Nexus.Api.Tests.Support;
 
-internal sealed record CalendarDto(Guid Id, string Kind, string Name, string ColourKey, bool IsVisible, int SortOrder, string Version);
+internal sealed record CalendarDto(
+    Guid Id,
+    string Kind,
+    string Name,
+    string ColourKey,
+    bool IsVisible,
+    int SortOrder,
+    string Version,
+    bool IsSelected,
+    bool CanModify,
+    string? AccessRole);
 
 internal sealed record CalendarListDto(List<CalendarDto> Calendars);
 
@@ -28,7 +38,8 @@ internal sealed record EventDto(
     bool IsRecurring,
     bool IsException,
     string? OccurrenceStart,
-    RecurrenceDto? Recurrence);
+    RecurrenceDto? Recurrence,
+    string? WebLink);
 
 internal sealed record ResetDto(string OccurrenceStart, string Title, bool Deleted);
 
@@ -55,7 +66,9 @@ internal sealed record ItemDto(
     bool Archived,
     bool IsRecurring,
     bool IsException,
-    string? OccurrenceStart);
+    string? OccurrenceStart,
+    string Origin,
+    bool Editable);
 
 internal sealed record ItemsDto(List<ItemDto> Items, bool Truncated);
 

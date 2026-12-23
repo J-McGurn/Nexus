@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Nexus.Application.Calendars.Google;
+using Nexus.Application.Ownership;
 using Nexus.Infrastructure.Calendars.Google;
 
 namespace Nexus.Api.Tests.Support;
@@ -10,6 +11,18 @@ namespace Nexus.Api.Tests.Support;
 internal sealed record GoogleStatusDto(bool Configured, string State, string? AccountLabel, DateTimeOffset? LastSyncUtc, string? LastError);
 
 internal sealed record AuthorisationDto(string AuthorisationUrl);
+
+internal sealed record GoogleCalendarDto(
+    Guid CalendarId,
+    string Name,
+    string AccessRole,
+    bool IsSelected,
+    bool IsAvailable,
+    string? SyncError,
+    DateTimeOffset? LastSyncUtc,
+    string Version);
+
+internal sealed record GoogleCalendarListDto(List<GoogleCalendarDto> Calendars);
 
 /// <summary>An application set up to talk to a fake Google, with test keys made for the run.</summary>
 internal static class GoogleRequests
@@ -53,6 +66,27 @@ internal static class GoogleRequests
 
     public static async Task<GoogleStatusDto> ConnectGoogleAsync(this TestClient client, FakeGoogle google) =>
         await (await client.CompleteAsync(await client.StartAuthorisationAsync(google))).ReadAsync<GoogleStatusDto>();
+
+    public static async Task<List<GoogleCalendarDto>> GoogleCalendarsAsync(this TestClient client) =>
+        (await (await client.GetAsync($"{GooglePath}/calendars")).ReadAsync<GoogleCalendarListDto>()).Calendars;
+
+    /// <summary>Chooses, or stops showing, the calendar of this name.</summary>
+    public static async Task<GoogleCalendarDto> SelectGoogleCalendarAsync(this TestClient client, string name, bool selected = true)
+    {
+        var calendar = (await client.GoogleCalendarsAsync()).Single(c => c.Name == name);
+        return await (await client.PutAsync(
+                $"{GooglePath}/calendars/{calendar.CalendarId}", new { isSelected = selected, version = calendar.Version }))
+            .ReadAsync<GoogleCalendarDto>();
+    }
+
+    /// <summary>One run of the sync for this user, in a scope of its own, as the background worker makes it.</summary>
+    public static async Task<SyncOutcome> SyncAsync(this NexusApiFactory factory, Guid ownerId)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ActingOwner>().ActAs(ownerId);
+        var accountId = (Guid)(await Sql.ScalarAsync("""SELECT "Id" FROM "CalendarAccounts" WHERE "OwnerId" = $1""", ownerId))!;
+        return await scope.ServiceProvider.GetRequiredService<ICalendarSyncEngine>().SyncAccountAsync(accountId, Ct);
+    }
 
     public static async Task<string?> CodeAsync(this HttpResponseMessage response, HttpStatusCode expected) =>
         (await response.ReadAsync<JsonElement>(expected)).GetProperty("code").GetString();

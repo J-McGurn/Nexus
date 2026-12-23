@@ -27,6 +27,7 @@ public static class ServiceResultHttp
         ServiceResult.Ok => TypedResults.NoContent(),
         ServiceResult.NotFound => TypedResults.NotFound(),
         ServiceResult.Conflict => Conflict(),
+        ServiceResult.Forbidden forbidden => Forbidden(forbidden.Code, forbidden.Detail),
         _ => throw new InvalidOperationException($"Unknown result {result.GetType().Name}."),
     };
 
@@ -36,6 +37,7 @@ public static class ServiceResultHttp
         ServiceResult<T>.Invalid invalid => TypedResults.ValidationProblem(invalid.Errors),
         ServiceResult<T>.Conflict { Code: null } => Conflict(),
         ServiceResult<T>.Conflict refused => Refused(refused.Code, refused.Detail),
+        ServiceResult<T>.Forbidden forbidden => Forbidden(forbidden.Code, forbidden.Detail),
         _ => throw new InvalidOperationException($"Unknown result {result.GetType().Name}."),
     };
 
@@ -43,6 +45,13 @@ public static class ServiceResultHttp
         TypedResults.Problem(
             statusCode: StatusCodes.Status409Conflict,
             title: "The request does not fit the record as it is now",
+            detail: detail,
+            extensions: new Dictionary<string, object?> { ["code"] = code });
+
+    private static IResult Forbidden(string code, string detail) =>
+        TypedResults.Problem(
+            statusCode: StatusCodes.Status403Forbidden,
+            title: "This is not allowed",
             detail: detail,
             extensions: new Dictionary<string, object?> { ["code"] = code });
 

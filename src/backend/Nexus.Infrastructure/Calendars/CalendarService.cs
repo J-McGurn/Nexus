@@ -80,8 +80,11 @@ public sealed class CalendarService(
         var start = from!.Value.ToUniversalTime();
         var end = to!.Value.ToUniversalTime();
         var ownerId = currentUser.GetRequiredUserId();
-        var calendars = (await SystemCalendarsAsync(cancellationToken))
+        var all = await SystemCalendarsAsync(cancellationToken);
+        var calendars = all
+            .Where(row => row.Calendar.Kind != CalendarKind.Google)
             .ToDictionary(row => row.Calendar.Kind, row => row.Calendar.Id);
+        var unchosen = all.Where(row => !row.Calendar.IsSelected).Select(row => row.Calendar.Id).ToList();
 
         // All-day events and dates have no zone. The days they are compared with are the days of the range in the
         // user's own zone, which is the zone the frontend shows the calendar in.
@@ -98,7 +101,7 @@ public sealed class CalendarService(
 
         // One more than the limit from each source is enough to know that there is more.
         const int Fetch = CalendarRules.ItemsMax + 1;
-        var events = await EventItemsAsync(ownerId, start, end, fromDay, toDay, Fetch, cancellationToken);
+        var events = await EventItemsAsync(ownerId, unchosen, start, end, fromDay, toDay, Fetch, cancellationToken);
 
         var tasks = await db.Tasks.AsNoTracking()
             .Where(t => t.OwnerId == ownerId && t.DueDate >= fromDay && t.DueDate < toDay && t.Status != TaskItemStatus.Cancelled)
@@ -171,6 +174,11 @@ public sealed class CalendarService(
             return new ServiceResult<EventModel>.Ok(ToModel(series, row.Version));
         }
 
+        if (series.Origin == EventOrigin.Google)
+        {
+            return await MirroredOccurrenceAsync(series, row.Version, occurrenceStart, cancellationToken);
+        }
+
         var rule = RuleOf(series);
         var exceptions = await db.CalendarEvents.AsNoTracking()
             .Where(e => e.OwnerId == ownerId && e.RecurringEventId == id)
@@ -194,6 +202,46 @@ public sealed class CalendarService(
             Id = series.Id,
             Schedule = schedule,
             Rule = rule,
+            OccurrenceStart = key,
+            IsException = changed is not null,
+        });
+    }
+
+    // One occurrence of a mirrored series, or the series itself. Its rule is described when NEXUS can read it.
+    private async Task<ServiceResult<EventModel>> MirroredOccurrenceAsync(
+        CalendarEvent series, uint version, DateTime? occurrenceStart, CancellationToken cancellationToken)
+    {
+        var zone = series.IsAllDay ? null : TimeZoneInfo.FindSystemTimeZoneById(series.TimeZoneId!);
+        // The day a week starts on changes nothing in a description, and Google often names it.
+        var described = string.Join(';', series.RecurrenceRule!.Split(';')
+            .Where(part => !part.StartsWith("WKST=", StringComparison.OrdinalIgnoreCase)));
+        var rule = RecurrenceRule.TryParse(described, zone, out var read) ? read : null;
+        var model = ToModel(series, version) with { Rule = rule, IsRecurring = true };
+        if (occurrenceStart is not { } key)
+        {
+            return new ServiceResult<EventModel>.Ok(model);
+        }
+
+        var ownerId = currentUser.GetRequiredUserId();
+        var day = DateOnly.FromDateTime(key);
+        var changed = (await db.CalendarEvents.AsNoTracking()
+                .Where(e => e.OwnerId == ownerId && e.RecurringEventId == series.Id)
+                .ToListAsync(cancellationToken))
+            .FirstOrDefault(e => DateOnly.FromDateTime(e.OriginalStartLocal!.Value) == day);
+        var days = ProviderSeries.Days(expander, series, day, day);
+        if (changed?.Status == EventStatus.Cancelled
+            || (changed is null && (days is null ? day != series.Schedule.FirstDay : !days.Contains(day))))
+        {
+            return new ServiceResult<EventModel>.NotFound();
+        }
+
+        var shown = changed ?? series;
+        return new ServiceResult<EventModel>.Ok(ToModel(shown, version) with
+        {
+            Id = series.Id,
+            Schedule = changed?.Schedule ?? (days is null ? series.Schedule : series.Schedule.On(day)),
+            Rule = rule,
+            IsRecurring = true,
             OccurrenceStart = key,
             IsException = changed is not null,
         });
@@ -229,6 +277,11 @@ public sealed class CalendarService(
                 .Select(c => (CalendarKind?)c.Kind)
                 .SingleOrDefaultAsync(cancellationToken)
             : null;
+
+        if (kind == CalendarKind.Google)
+        {
+            return new ServiceResult<EventModel>.Forbidden(CalendarRules.ReadOnlyCode, CalendarRules.ReadOnlyMessage);
+        }
 
         // Another user's calendar and one that does not exist are refused with the same message.
         if (kind is null)
@@ -322,6 +375,11 @@ public sealed class CalendarService(
         if (series is null)
         {
             return new ServiceResult.NotFound();
+        }
+
+        if (series.Origin == EventOrigin.Google)
+        {
+            return new ServiceResult.Forbidden(CalendarRules.ReadOnlyCode, CalendarRules.ReadOnlyMessage);
         }
 
         var entry = db.Entry(series);
@@ -428,6 +486,11 @@ public sealed class CalendarService(
         if (series is null)
         {
             return new ServiceResult<EventModel>.NotFound();
+        }
+
+        if (series.Origin == EventOrigin.Google)
+        {
+            return new ServiceResult<EventModel>.Forbidden(CalendarRules.ReadOnlyCode, CalendarRules.ReadOnlyMessage);
         }
 
         // Compared here so that a stale request is refused even when it would change nothing, and set as the expected
@@ -800,6 +863,7 @@ public sealed class CalendarService(
     /// </summary>
     private async Task<List<CalendarItem>> EventItemsAsync(
         Guid ownerId,
+        List<Guid> unchosen,
         DateTimeOffset start,
         DateTimeOffset end,
         DateOnly fromDay,
@@ -807,7 +871,8 @@ public sealed class CalendarService(
         int limit,
         CancellationToken cancellationToken)
     {
-        var events = db.CalendarEvents.AsNoTracking().Where(e => e.OwnerId == ownerId);
+        var events = db.CalendarEvents.AsNoTracking()
+            .Where(e => e.OwnerId == ownerId && !unchosen.Contains(e.CalendarId));
         var own = events.Where(e => e.RecurrenceRule == null && e.Status == EventStatus.Confirmed);
 
         var rows = await own
@@ -817,7 +882,8 @@ public sealed class CalendarService(
             .Select(e => new EventRow(e, EF.Property<uint>(e, ConcurrencyToken.ColumnName)))
             .ToListAsync(cancellationToken);
         rows.AddRange(await own
-            .Where(e => !e.IsAllDay && e.StartUtc < end && e.EndUtc > start)
+            .Where(e => !e.IsAllDay && e.StartUtc < end
+                && (e.EndUtc > start || (e.EndUtc == start && e.StartUtc == start)))
             .OrderBy(e => e.StartUtc).ThenBy(e => e.Id)
             .Take(limit)
             .Select(e => new EventRow(e, EF.Property<uint>(e, ConcurrencyToken.ColumnName)))
@@ -861,7 +927,9 @@ public sealed class CalendarService(
                 .Where(e => e.RecurringEventId != null && seriesIds.Contains(e.RecurringEventId.Value))
                 .Select(e => new { e.RecurringEventId, e.OriginalStartLocal })
                 .ToListAsync(cancellationToken))
-            .Select(e => (e.RecurringEventId!.Value, e.OriginalStartLocal!.Value))
+            // By date: there is one occurrence of a series on a day, and its time can be read differently when the
+            // clocks change.
+            .Select(e => (e.RecurringEventId!.Value, DateOnly.FromDateTime(e.OriginalStartLocal!.Value)))
             .ToHashSet();
 
         foreach (var row in series)
@@ -872,22 +940,27 @@ public sealed class CalendarService(
                 ? schedule.EndDate!.Value.DayNumber - schedule.StartDate!.Value.DayNumber
                 : (schedule.EndUtc!.Value - schedule.StartUtc!.Value).Days + 1;
             var earliest = fromDay.AddDays(-length - 1);
-            foreach (var day in expander.Days(RuleOf(row.Event), schedule.FirstDay, toDay.AddDays(1), earliest))
+            var days = row.Event.Origin == EventOrigin.Google
+                ? ProviderSeries.Days(expander, row.Event, earliest, toDay.AddDays(1))
+                : expander.Days(RuleOf(row.Event), schedule.FirstDay, toDay.AddDays(1), earliest);
+            var expandable = days is not null;
+            foreach (var day in days ?? [schedule.FirstDay])
             {
-                if (replaced.Contains((row.Event.Id, schedule.OccurrenceKey(day))))
+                if (replaced.Contains((row.Event.Id, day)))
                 {
                     continue;
                 }
 
-                var occurrence = schedule.On(day);
+                var occurrence = expandable ? schedule.On(day) : schedule;
                 var inRange = occurrence.IsAllDay
                     ? occurrence.StartDate < toDay && occurrence.EndDate > fromDay
-                    : occurrence.StartUtc < end && occurrence.EndUtc > start;
+                    : occurrence.StartUtc < end && occurrence.EndUtc >= start;
                 if (inRange)
                 {
                     items.Add(ToItem(row.Event, occurrence, row.Event.Id, row.Version) with
                     {
                         IsRecurring = true,
+                        NotExpandable = !expandable,
                         OccurrenceStart = schedule.OccurrenceKey(day),
                     });
                 }
@@ -906,7 +979,11 @@ public sealed class CalendarService(
         new(
             CalendarItemKind.Event, id, row.CalendarId, row.Title, schedule.IsAllDay,
             schedule.StartDate, schedule.EndDate, schedule.StartUtc, schedule.EndUtc, schedule.TimeZoneId,
-            ConcurrencyToken.Format(version));
+            ConcurrencyToken.Format(version))
+        {
+            Origin = row.Origin,
+            Editable = row.Origin == EventOrigin.Nexus,
+        };
 
     private sealed record EventRow(CalendarEvent Event, uint Version);
 
@@ -960,7 +1037,12 @@ public sealed class CalendarService(
 
     private static CalendarModel ToModel(NexusCalendar calendar, uint version) =>
         new(calendar.Id, calendar.Kind, calendar.Name, calendar.ColourKey, calendar.IsVisible, calendar.SortOrder,
-            ConcurrencyToken.Format(version));
+            ConcurrencyToken.Format(version))
+        {
+            IsSelected = calendar.IsSelected,
+            CanModify = calendar.CanModify,
+            AccessRole = calendar.AccessRole,
+        };
 
     private static EventModel ToModel(
         CalendarEvent calendarEvent, uint version, IReadOnlySet<LocalTimeAdjustment>? adjustments = null) =>
@@ -975,7 +1057,11 @@ public sealed class CalendarService(
             calendarEvent.CreatedUtc,
             calendarEvent.UpdatedUtc,
             ConcurrencyToken.Format(version),
-            adjustments ?? new HashSet<LocalTimeAdjustment>());
+            adjustments ?? new HashSet<LocalTimeAdjustment>())
+        {
+            WebLink = calendarEvent.ExternalWebLink,
+            IsRecurring = calendarEvent.RecurrenceRule is not null,
+        };
 
     private sealed record CalendarRow(NexusCalendar Calendar, uint Version);
 }

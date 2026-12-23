@@ -19,6 +19,25 @@ public sealed record GoogleStatusResponse(
 
 public sealed record GoogleAuthorisationResponse(string AuthorisationUrl);
 
+public sealed record SelectGoogleCalendarRequest(bool? IsSelected, string? Version);
+
+public sealed record GoogleCalendarResponse(
+    Guid CalendarId,
+    string Name,
+    string AccessRole,
+    bool IsSelected,
+    bool IsAvailable,
+    string? SyncError,
+    DateTimeOffset? LastSyncUtc,
+    string Version)
+{
+    public static GoogleCalendarResponse From(GoogleCalendarModel model) =>
+        new(model.CalendarId, model.Name, model.AccessRole, model.IsSelected, model.IsAvailable, model.SyncError,
+            model.LastSyncUtc, model.Version);
+}
+
+public sealed record GoogleCalendarListResponse(IReadOnlyList<GoogleCalendarResponse> Calendars);
+
 public static class GoogleEndpoints
 {
     public const string CookieName = "Nexus.CalendarAuth";
@@ -58,8 +77,33 @@ public static class GoogleEndpoints
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        google.MapGet("calendars", ListCalendarsAsync)
+            .WithName("ListGoogleCalendars")
+            .WithSummary("The calendars of the connected account, with which are chosen.")
+            .Produces<GoogleCalendarListResponse>();
+
+        google.MapPut("calendars/{calendarId:guid}", SelectCalendarAsync)
+            .WithName("SelectGoogleCalendar")
+            .WithSummary("Chooses a calendar to show and synchronise, or stops. Needs its current version.")
+            .Produces<GoogleCalendarResponse>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         return api;
     }
+
+    private static async Task<IResult> ListCalendarsAsync(IGoogleCalendarSelection selection, CancellationToken cancellationToken) =>
+        TypedResults.Ok(new GoogleCalendarListResponse(
+            [.. (await selection.ListAsync(cancellationToken)).Select(GoogleCalendarResponse.From)]));
+
+    private static async Task<IResult> SelectCalendarAsync(
+        Guid calendarId,
+        SelectGoogleCalendarRequest request,
+        IGoogleCalendarSelection selection,
+        CancellationToken cancellationToken) =>
+        (await selection.SelectAsync(calendarId, request.IsSelected, request.Version, cancellationToken))
+            .ToHttp(GoogleCalendarResponse.From);
 
     private static async Task<IResult> StatusAsync(IGoogleConnectionService service, CancellationToken cancellationToken) =>
         TypedResults.Ok(GoogleStatusResponse.From(await service.GetStatusAsync(cancellationToken)));
