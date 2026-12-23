@@ -223,7 +223,7 @@ jsdom does not implement the modal methods of the `dialog` element, so `test/set
 
 ### End-to-end tests
 
-Playwright tests in `e2e/` run in the installed Google Chrome, so no browser download is needed. Google Chrome must be installed. `npm run e2e` builds the application, serves the production build with `vite preview` on port 4179, and runs every test outside `e2e/integration/`. The tests stub the API at the network level (`e2e/support.ts`: the health endpoint, a signed-in session whose preferences are remembered, and project and task routes served by the same stateful fake as the unit tests, `src/test/fakeModules.ts`), so the backend and the database are not needed. Failed tests keep a trace in `test-results/`, which is git-ignored. Open one with `npx playwright show-trace`.
+Playwright tests in `e2e/` run in the installed Google Chrome, so no browser download is needed. Google Chrome must be installed. `npm run e2e` builds the application, serves the production build with `vite preview` on port 4179, and runs every test outside `e2e/integration/`. The tests stub the API at the network level (`e2e/support.ts`: the health endpoint, a signed-in session whose preferences are remembered, and project, task, folder and note routes served by the same stateful fakes as the unit tests, `src/test/fakeModules.ts` and `src/test/fakeNotes.ts`), so the backend and the database are not needed. Attachments are not stubbed; their journeys run against the real API. Failed tests keep a trace in `test-results/`, which is git-ignored. Open one with `npx playwright show-trace`.
 
 | File | What it covers |
 |---|---|
