@@ -15,15 +15,67 @@ public sealed record UpdateCalendarCommand(bool? IsVisible, string? ColourKey, i
 public sealed record ScheduleInput(
     DateOnly? StartDate, DateOnly? EndDate, DateTime? StartLocal, DateTime? EndLocal, string? TimeZoneId);
 
-public sealed record CreateEventCommand(
-    Guid? CalendarId, string? Title, string? Description, string? Location, bool? AllDay, ScheduleInput Schedule);
+/// <summary>Which occurrences of a series a change applies to.</summary>
+public enum EditScope
+{
+    /// <summary>The one occurrence only.</summary>
+    Occurrence,
 
-/// <summary>Replaces every editable field. The calendar of an event never changes.</summary>
+    /// <summary>The occurrence and every later one, which become a series of their own.</summary>
+    Following,
+
+    /// <summary>The whole series.</summary>
+    Series,
+}
+
+/// <summary>
+/// What a change to a series is about. <paramref name="OccurrenceStart"/> is the occurrence's key: the date and time
+/// that the rule gave it, in the series' zone. A change to an event that does not repeat names neither.
+/// </summary>
+public sealed record EditTarget(EditScope? Scope = null, DateTime? OccurrenceStart = null);
+
+public enum RecurrenceEnd
+{
+    Never,
+    OnDate,
+    After,
+}
+
+/// <summary>A repeat rule as a request gives it. The days that a monthly rule uses come from the start date.</summary>
+public sealed record RecurrenceInput(
+    RecurrenceFrequency Frequency,
+    int? Interval,
+    IReadOnlyList<DayOfWeek> Weekdays,
+    MonthlyMode? Monthly,
+    RecurrenceEnd End,
+    DateOnly? Until,
+    int? Count);
+
+public sealed record CreateEventCommand(
+    Guid? CalendarId,
+    string? Title,
+    string? Description,
+    string? Location,
+    bool? AllDay,
+    ScheduleInput Schedule,
+    RecurrenceInput? Recurrence = null);
+
+/// <summary>
+/// Replaces every editable field. The calendar of an event never changes. For a series, the fields are those of the
+/// occurrence that was opened, and no rule means that it does not repeat, except for a change of one occurrence.
+/// </summary>
 public sealed record UpdateEventCommand(
-    string? Title, string? Description, string? Location, bool? AllDay, ScheduleInput Schedule, string? Version);
+    string? Title,
+    string? Description,
+    string? Location,
+    bool? AllDay,
+    ScheduleInput Schedule,
+    string? Version,
+    RecurrenceInput? Recurrence = null,
+    EditTarget? Target = null);
 
 /// <summary>A move or resize. A timed event stays timed, and an all-day event stays all-day.</summary>
-public sealed record RescheduleEventCommand(ScheduleInput Schedule, string? Version);
+public sealed record RescheduleEventCommand(ScheduleInput Schedule, string? Version, EditTarget? Target = null);
 
 public sealed record EventModel(
     Guid Id,
@@ -36,7 +88,20 @@ public sealed record EventModel(
     DateTimeOffset CreatedUtc,
     DateTimeOffset UpdatedUtc,
     string Version,
-    IReadOnlySet<LocalTimeAdjustment> Adjustments);
+    IReadOnlySet<LocalTimeAdjustment> Adjustments)
+{
+    /// <summary>The rule of the series the event belongs to. Null when it does not repeat.</summary>
+    public RecurrenceRule? Rule { get; init; }
+
+    /// <summary>The key of the occurrence that is described.</summary>
+    public DateTime? OccurrenceStart { get; init; }
+
+    /// <summary>Whether the occurrence was changed on its own.</summary>
+    public bool IsException { get; init; }
+
+    /// <summary>How many occurrences of the series were changed or deleted on their own.</summary>
+    public int ExceptionCount { get; init; }
+}
 
 public enum CalendarItemKind
 {
@@ -46,8 +111,8 @@ public enum CalendarItemKind
 }
 
 /// <summary>
-/// One thing to show on the calendar: an event, a task's due date or a project's target date. Tasks and projects are
-/// read from their own records. Nothing is copied.
+/// One thing to show on the calendar: an event or one occurrence of a series, a task's due date or a project's target
+/// date. The identifier of an occurrence is its series'. Tasks and projects are read from their own records.
 /// </summary>
 public sealed record CalendarItem(
     CalendarItemKind Kind,
@@ -75,6 +140,14 @@ public sealed record CalendarItem(
 
     /// <summary>A project that is archived.</summary>
     public bool Archived { get; init; }
+
+    public bool IsRecurring { get; init; }
+
+    /// <summary>An occurrence that was changed on its own.</summary>
+    public bool IsException { get; init; }
+
+    /// <summary>The key of the occurrence, which a change names it by.</summary>
+    public DateTime? OccurrenceStart { get; init; }
 }
 
 /// <param name="Truncated">There were more items than one answer holds.</param>

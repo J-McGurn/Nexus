@@ -1,4 +1,4 @@
-import type { CalendarItem, ScheduleInput } from './api';
+import type { CalendarItem, EditTarget, ScheduleInput } from './api';
 import {
   addDays,
   dateMaximum,
@@ -25,7 +25,13 @@ export interface Movement {
 }
 
 export type Change =
-  | { type: 'event'; schedule: ScheduleInput; item: CalendarItem }
+  | {
+      type: 'event';
+      schedule: ScheduleInput;
+      item: CalendarItem;
+      /** Which occurrences of a series the change is for. */
+      target?: EditTarget;
+    }
   | { type: 'date'; date: string; item: CalendarItem };
 
 export type Outcome = { change: Change } | { refused: string } | null;

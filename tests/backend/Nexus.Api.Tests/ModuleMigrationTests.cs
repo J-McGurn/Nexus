@@ -25,7 +25,7 @@ public class ModuleMigrationTests
                 "InitialIdentityAndPreferences", "AddProjects", "AddTasks", "AddTaskPriorityAndDueDate",
                 "AddWorkflowKeysAndHistory", "AddTaskCommentsAndStartDate", "AddProjectTargetDate",
                 "AddNotes", "AddNoteAttachments", "AddUserTimeZone", "AddTaskAndProjectDateIndexes", "AddCalendars",
-                "AddCalendarEvents",
+                "AddCalendarEvents", "AddCalendarRecurrence",
             ],
             applied.Select(id => id[(id.IndexOf('_') + 1)..]));
     }

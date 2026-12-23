@@ -1,0 +1,86 @@
+[
+  {
+    "name": "every second day, over the new year",
+    "rule": { "frequency": "daily", "interval": 2 },
+    "start": "2026-12-29",
+    "through": "2027-01-05",
+    "days": ["2026-12-29", "2026-12-31", "2027-01-02", "2027-01-04"]
+  },
+  {
+    "name": "weekly on two days, across a month",
+    "rule": { "frequency": "weekly", "weekdays": ["mo", "we"] },
+    "start": "2027-01-25",
+    "through": "2027-02-10",
+    "days": ["2027-01-25", "2027-01-27", "2027-02-01", "2027-02-03", "2027-02-08", "2027-02-10"]
+  },
+  {
+    "name": "every second week, with weeks that start on Monday",
+    "rule": { "frequency": "weekly", "interval": 2, "weekdays": ["su", "mo"] },
+    "start": "2027-01-03",
+    "through": "2027-02-01",
+    "days": ["2027-01-03", "2027-01-11", "2027-01-17", "2027-01-25", "2027-01-31"]
+  },
+  {
+    "name": "every weekday",
+    "rule": { "frequency": "weekly", "weekdays": ["mo", "tu", "we", "th", "fr"] },
+    "start": "2027-01-07",
+    "through": "2027-01-13",
+    "days": ["2027-01-07", "2027-01-08", "2027-01-11", "2027-01-12", "2027-01-13"]
+  },
+  {
+    "name": "monthly on the 31st skips the shorter months",
+    "rule": { "frequency": "monthly", "monthlyMode": "dayOfMonth" },
+    "start": "2027-01-31",
+    "through": "2027-08-31",
+    "days": ["2027-01-31", "2027-03-31", "2027-05-31", "2027-07-31", "2027-08-31"]
+  },
+  {
+    "name": "every second month on the 15th",
+    "rule": { "frequency": "monthly", "interval": 2, "monthlyMode": "dayOfMonth" },
+    "start": "2027-01-15",
+    "through": "2027-07-31",
+    "days": ["2027-01-15", "2027-03-15", "2027-05-15", "2027-07-15"]
+  },
+  {
+    "name": "monthly on the second Thursday",
+    "rule": { "frequency": "monthly", "monthlyMode": "nthWeekday" },
+    "start": "2027-01-14",
+    "through": "2027-05-31",
+    "days": ["2027-01-14", "2027-02-11", "2027-03-11", "2027-04-08", "2027-05-13"]
+  },
+  {
+    "name": "monthly on the fourth Friday of months that have five",
+    "rule": { "frequency": "monthly", "monthlyMode": "nthWeekday" },
+    "start": "2027-01-22",
+    "through": "2027-04-30",
+    "days": ["2027-01-22", "2027-02-26", "2027-03-26", "2027-04-23"]
+  },
+  {
+    "name": "monthly on the last Friday, the fifth where there is one",
+    "rule": { "frequency": "monthly", "monthlyMode": "lastWeekday" },
+    "start": "2027-01-29",
+    "through": "2027-05-31",
+    "days": ["2027-01-29", "2027-02-26", "2027-03-26", "2027-04-30", "2027-05-28"]
+  },
+  {
+    "name": "yearly on 29 February skips the years without it",
+    "rule": { "frequency": "yearly" },
+    "start": "2028-02-29",
+    "through": "2040-12-31",
+    "days": ["2028-02-29", "2032-02-29", "2036-02-29", "2040-02-29"]
+  },
+  {
+    "name": "an end date that is an occurrence is included",
+    "rule": { "frequency": "weekly", "weekdays": ["fr"], "until": "2027-01-15" },
+    "start": "2027-01-01",
+    "through": "2027-12-31",
+    "days": ["2027-01-01", "2027-01-08", "2027-01-15"]
+  },
+  {
+    "name": "an end date the day before an occurrence leaves it out",
+    "rule": { "frequency": "weekly", "weekdays": ["fr"], "until": "2027-01-14" },
+    "start": "2027-01-01",
+    "through": "2027-12-31",
+    "days": ["2027-01-01", "2027-01-08"]
+  }
+]

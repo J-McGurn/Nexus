@@ -15,6 +15,7 @@ import {
 } from './api';
 import { fullDate, shortDate } from './dates';
 import { entryKey, timeRange } from './entryText';
+import { describeRule } from './recurrence';
 import { spanOf } from './month';
 
 interface DetailsProps {
@@ -71,8 +72,8 @@ function Calendar({ calendar }: { calendar: NexusCalendar | undefined }) {
 
 function EventBody({ item, calendar, zone, onEdit, onDelete }: BodyProps) {
   const { state, reload } = useApiResource(
-    `event:${item.id}:${item.version}`,
-    (signal) => getEvent(item.id, signal),
+    `${entryKey(item)}:${item.version}`,
+    (signal) => getEvent(item.id, item.occurrenceStart, signal),
   );
   if (state.kind === 'loading') return <LoadingState label="Loading event…" />;
   if (state.kind === 'error') {
@@ -96,6 +97,20 @@ function EventBody({ item, calendar, zone, onEdit, onDelete }: BodyProps) {
             <dd>
               {event.startLocal!.replace('T', ' ')} to{' '}
               {event.endLocal!.replace('T', ' ')} ({event.timeZoneId})
+            </dd>
+          </>
+        )}
+        {event.recurrence && (
+          <>
+            <dt>Repeats</dt>
+            <dd>
+              {describeRule(
+                event.recurrence,
+                (event.occurrenceStart ?? event.startDate!).slice(0, 10),
+              )}
+              {event.recurrence && item.isException
+                ? '. This occurrence was changed on its own.'
+                : ''}
             </dd>
           </>
         )}

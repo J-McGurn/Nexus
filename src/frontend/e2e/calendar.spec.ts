@@ -156,6 +156,72 @@ test('opens a task from the calendar, and shows its new date', async ({
   await expect(cell(page, 28).getByText(/Send invoice/)).toBeVisible();
 });
 
+test('drags one occurrence of a repeating event, after asking which', async ({
+  page,
+}) => {
+  const calendar = await stubCalendar(page);
+  calendar.addEvent(me, {
+    title: 'Stand-up',
+    startLocal: '2026-12-21T09:00',
+    endLocal: '2026-12-21T09:30',
+    recurrence: {
+      frequency: 'daily',
+      interval: 1,
+      weekdays: [],
+      monthlyMode: null,
+      until: '2026-12-23',
+    },
+  });
+  await page.goto('/calendar?view=week&date=2026-12-23');
+  const occurrences = entry(page, 'Stand-up');
+  await expect(occurrences).toHaveCount(3);
+
+  // The one on the Tuesday, wherever it comes to be in the page.
+  const tuesday = page.locator('[data-entry-date="2026-12-22"]');
+  const start = await centre(tuesday);
+  const question = page.getByRole('dialog', { name: 'Move “Stand-up”' });
+  await drag(page, start, { x: start.x, y: start.y + 96 });
+  await expect(
+    question.getByRole('radio', { name: 'This occurrence' }),
+  ).toBeChecked();
+  expect(await accessibilityViolations(page)).toEqual([]);
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  expect(calendar.exceptions).toHaveLength(0);
+
+  await drag(page, start, { x: start.x, y: start.y + 96 });
+  await question.getByRole('button', { name: 'Move' }).click();
+  await expect.poll(() => calendar.exceptions.length).toBe(1);
+  expect(calendar.exceptions[0]!.values.startLocal).toBe('2026-12-22T11:00');
+  await expect(tuesday).toBeFocused();
+
+  await tuesday.click();
+  const details = page.getByRole('dialog', { name: 'Stand-up' });
+  await expect(details.getByText(/^Every day, until/)).toBeVisible();
+  await details.getByRole('button', { name: 'Edit' }).click();
+  const editor = page.getByRole('dialog', { name: 'Edit event' });
+  await expect(editor.getByLabel('Repeat', { exact: true })).toHaveValue(
+    'daily',
+  );
+  expect(await accessibilityViolations(page)).toEqual([]);
+});
+
+test('names the days of the repeat rule in full, and is accessible', async ({
+  page,
+}) => {
+  await stubCalendar(page);
+  await page.goto('/calendar?view=month&date=2026-12-23');
+  await cell(page, 23).click();
+  const editor = page.getByRole('dialog', { name: 'New event' });
+  await editor.getByLabel('Repeat', { exact: true }).selectOption('weekly');
+
+  const monday = editor.getByRole('button', { name: 'Monday', exact: true });
+  await monday.click();
+  await expect(monday).toHaveAttribute('aria-pressed', 'true');
+  await editor.getByLabel('Ends').selectOption('after');
+  await expect(editor.getByRole('listitem')).toHaveCount(3);
+  expect(await accessibilityViolations(page)).toEqual([]);
+});
+
 test('keeps a half-written event through Escape, however often it is pressed', async ({
   page,
 }) => {

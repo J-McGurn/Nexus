@@ -19,6 +19,9 @@ const base: CalendarItem = {
   completed: false,
   overdue: false,
   archived: false,
+  isRecurring: false,
+  isException: false,
+  occurrenceStart: null,
 };
 
 const timed: CalendarItem = {

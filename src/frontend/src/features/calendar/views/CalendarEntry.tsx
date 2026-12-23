@@ -95,6 +95,7 @@ export function CalendarEntry({
           <span className="cal-entry-time">{visible.time}</span>
         )}{' '}
         <span className="cal-entry-title">{visible.title}</span>
+        {item.isRecurring && <Icon name="repeat" />}
       </button>
       {resize && !continuesAfter && (
         <span

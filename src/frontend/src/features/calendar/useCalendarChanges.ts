@@ -12,7 +12,7 @@ import {
   type NexusCalendar,
 } from './api';
 import type { Change } from './dragModel';
-import { entryKey } from './entryText';
+import { entryKey, recordKey } from './entryText';
 
 interface Override {
   item: CalendarItem;
@@ -20,15 +20,22 @@ interface Override {
   pending: number;
 }
 
+/** Where a saved entry is now. A change to a series can give it another record or another key. */
+export interface Saved {
+  id: string;
+  occurrenceStart: string | null;
+}
+
 /**
  * Moves and resizes of entries. A change is shown at once, sent to the server, and undone on screen if the server
- * refuses it. Changes to one entry are sent one after another, each over the version the one before returned.
+ * refuses it. Changes to one record are sent one after another, each over the version the one before returned: the
+ * occurrences of a series share its version.
  */
 export function useEntryChanges(
   data: CalendarItems | undefined,
   refresh: () => void,
   report: {
-    moved: (item: CalendarItem) => void;
+    moved: (item: CalendarItem, saved: Saved) => void;
     failed: (message: string) => void;
   },
 ) {
@@ -53,37 +60,48 @@ export function useEntryChanges(
     (item) => overrides.get(entryKey(item))?.item ?? item,
   );
 
+  const count = (key: string, by: number) => {
+    const next = (waiting.current.get(key) ?? 0) + by;
+    waiting.current.set(key, next);
+    return next;
+  };
+
   function apply(change: Change) {
     const { item } = change;
     const key = entryKey(item);
-    waiting.current.set(key, (waiting.current.get(key) ?? 0) + 1);
+    const record = recordKey(item);
+    const onEntry = count(`entry ${key}`, 1);
+    count(`record ${record}`, 1);
     setOverrides((current) =>
-      new Map(current).set(key, {
-        item,
-        pending: waiting.current.get(key)!,
-      }),
+      new Map(current).set(key, { item, pending: onEntry }),
     );
 
     const send = async () => {
-      const version = versions.current.get(key) ?? item.version;
+      const version = versions.current.get(record) ?? item.version;
       let saved: string | null = null;
       try {
+        let now: Saved = item;
         if (change.type === 'event') {
-          saved = (await rescheduleEvent(item.id, change.schedule, version))
-            .version;
+          const event = await rescheduleEvent(
+            item.id,
+            change.schedule,
+            version,
+            change.target,
+          );
+          saved = event.version;
+          now = event;
         } else if (item.kind === 'task') {
           saved = await setTaskDueDate(item.id, change.date, version);
         } else {
           saved = await setProjectTargetDate(item.id, change.date, version);
         }
-        versions.current.set(key, saved);
-        report.moved(item);
+        versions.current.set(record, saved);
+        report.moved(item, now);
       } catch (error) {
         report.failed(changeProblem(item, error));
       }
 
-      const left = waiting.current.get(key)! - 1;
-      waiting.current.set(key, left);
+      const left = count(`entry ${key}`, -1);
       setOverrides((current) => {
         const next = new Map(current);
         const shown = next.get(key);
@@ -96,14 +114,14 @@ export function useEntryChanges(
         }
         return next;
       });
-      if (left === 0) {
-        versions.current.delete(key);
+      if (count(`record ${record}`, -1) === 0) {
+        versions.current.delete(record);
         refresh();
       }
     };
     chains.current.set(
-      key,
-      (chains.current.get(key) ?? Promise.resolve()).then(send),
+      record,
+      (chains.current.get(record) ?? Promise.resolve()).then(send),
     );
   }
 

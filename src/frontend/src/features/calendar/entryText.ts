@@ -2,8 +2,17 @@ import type { CalendarItem, NexusCalendar } from './api';
 import { fullDate, localParts, shortDate, timeText } from './dates';
 import { spanOf } from './month';
 
-export const entryKey = (item: Pick<CalendarItem, 'kind' | 'id'>) =>
+/** The record an entry comes from: for an occurrence, its series. */
+export const recordKey = (item: Pick<CalendarItem, 'kind' | 'id'>) =>
   `${item.kind}:${item.id}`;
+
+/** One entry on the calendar: each occurrence of a series is its own. */
+export const entryKey = (
+  item: Pick<CalendarItem, 'kind' | 'id' | 'occurrenceStart'>,
+) =>
+  item.occurrenceStart
+    ? `${recordKey(item)}@${item.occurrenceStart}`
+    : recordKey(item);
 
 /** When an entry happens, in the viewer's zone: "09:00 to 09:30", "all day", or across days. */
 export function timeRange(item: CalendarItem, zone: string): string {
@@ -62,6 +71,7 @@ export function entryName(
     fullDate(date),
     timeRange(item, zone),
     kind,
+    item.isRecurring ? 'repeats' : null,
     item.completed ? 'done' : null,
     item.overdue ? 'overdue' : null,
     item.status === 'blocked' ? 'blocked' : null,

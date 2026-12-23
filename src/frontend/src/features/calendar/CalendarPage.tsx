@@ -22,6 +22,7 @@ import { StaleNotice } from '../../shared/ui/StaleNotice';
 import { useAuth } from '../auth/authContext';
 import {
   deleteEvent,
+  getEvent,
   getPreferences,
   listCalendars,
   listItems,
@@ -29,6 +30,7 @@ import {
   type CalendarEvent,
   type CalendarItem,
   type NexusCalendar,
+  type Scope,
 } from './api';
 import { CalendarSidebar } from './CalendarSidebar';
 import {
@@ -46,17 +48,20 @@ import {
   views,
   type View,
 } from './dates';
-import { moveEntry, resizeEntry, type Outcome } from './dragModel';
+import { moveEntry, resizeEntry, type Change, type Outcome } from './dragModel';
 import { entryKey, timeRange } from './entryText';
 import { EventDetailsDialog } from './EventDetailsDialog';
 import { newValues, type EditorTarget } from './editorValues';
 import { EventEditorDialog } from './EventEditorDialog';
 import { spanOf } from './month';
+import { resetWarning, scopeNames } from './scope';
+import { ScopeDialog } from './ScopeDialog';
 import { loadMemory, remember } from './storage';
 import {
   changeProblem,
   useCalendarDisplay,
   useEntryChanges,
+  type Saved,
 } from './useCalendarChanges';
 import { useMediaQuery } from './useMediaQuery';
 import type { DragData } from './views/CalendarEntry';
@@ -203,7 +208,19 @@ function Workspace({
   });
   const [details, setDetails] = useState<CalendarItem | null>(null);
   const [editor, setEditor] = useState<EditorTarget | null>(null);
-  const [deleting, setDeleting] = useState<CalendarEvent | null>(null);
+  const [deleting, setDeleting] = useState<{
+    event: CalendarEvent;
+    scope?: Scope;
+  } | null>(null);
+  // A repeating event that is being deleted or moved, until it is said which occurrences.
+  const [scopingDelete, setScopingDelete] = useState<CalendarEvent | null>(
+    null,
+  );
+  const [scopingMove, setScopingMove] = useState<SeriesMove | null>(null);
+  const [resettingMove, setResettingMove] = useState<{
+    change: EventChange;
+    warning: string;
+  } | null>(null);
   const [deletion, setDeletion] = useState({
     pending: false,
     error: null as string | null,
@@ -225,8 +242,21 @@ function Workspace({
     display.calendars.map((calendar) => [calendar.id, calendar]),
   );
   const changes = useEntryChanges(data, items.refresh, {
-    moved: (item) =>
-      announce(`Moved ${item.title} to ${whenText(item, zone)}.`),
+    moved: (item, saved) => {
+      announce(`Moved ${item.title} to ${whenText(item, zone)}.`);
+      // A move of more than one occurrence can give the entry another key. Focus goes with it.
+      const before = entryKey(item);
+      const after = entryKey({ kind: item.kind, ...pickPlace(saved) });
+      if (
+        before !== after &&
+        document.activeElement?.getAttribute('data-entry') === before
+      ) {
+        focusRequest.current = {
+          selector: `[data-entry="${after}"]`,
+          after: data,
+        };
+      }
+    },
     failed: refuse,
   });
   const shown = changes.items.filter(
@@ -299,13 +329,63 @@ function Workspace({
     });
   }
 
-  function perform(outcome: Outcome) {
+  function perform(outcome: Outcome, original: CalendarItem) {
     if (!outcome) return;
-    if ('refused' in outcome) refuse(outcome.refused);
-    else {
-      setProblem(null);
-      changes.apply(outcome.change);
+    if ('refused' in outcome) {
+      refuse(outcome.refused);
+      return;
     }
+    setProblem(null);
+    const { change } = outcome;
+    // A repeating event asks first which occurrences. Nothing moves until that is answered.
+    if (change.type === 'event' && change.item.isRecurring) {
+      setScopingMove({ change, original });
+    } else changes.apply(change);
+  }
+
+  /** Focus goes to an entry once it is drawn, which may be in another cell than before. */
+  function focusEntry(item: CalendarItem) {
+    focusRequest.current = { selector: `[data-entry="${entryKey(item)}"]` };
+  }
+
+  async function moveSeries({ change, original }: SeriesMove, scope: Scope) {
+    setScopingMove(null);
+    const occurrenceStart = change.item.occurrenceStart!;
+    const scoped: EventChange = {
+      ...change,
+      target: { scope, occurrenceStart },
+    };
+    if (scope !== 'occurrence') {
+      // The start moving changes which occurrences match; a change of length alone does not.
+      const moved = change.item.startUtc
+        ? change.item.startUtc !== original.startUtc
+        : change.item.startDate !== original.startDate;
+      if (moved) {
+        let exceptions: number;
+        try {
+          exceptions = (await getEvent(change.item.id, occurrenceStart))
+            .exceptionCount;
+        } catch (error) {
+          refuse(changeProblem(original, error));
+          items.refresh();
+          return;
+        }
+        const time =
+          change.schedule.startLocal !== undefined &&
+          change.schedule.startLocal.slice(11) !==
+            localTimeIn(original, change.schedule.timeZoneId!);
+        const warning = resetWarning(scope, exceptions, {
+          time,
+          dates: true,
+        });
+        if (warning) {
+          setResettingMove({ change: scoped, warning });
+          return;
+        }
+      }
+    }
+    focusEntry(scoped.item);
+    changes.apply(scoped);
   }
 
   function onEntryKey(event: KeyboardEvent, item: CalendarItem) {
@@ -328,6 +408,7 @@ function Workspace({
           days: item.allDay ? step : 0,
           minutes: item.allDay ? 0 : step * snapMinutes,
         }),
+        item,
       );
       return;
     }
@@ -345,6 +426,7 @@ function Workspace({
             },
         zone,
       ),
+      item,
     );
   }
 
@@ -393,10 +475,14 @@ function Workspace({
   }
 
   async function confirmDelete() {
-    const target = deleting!;
+    const { event: target, scope } = deleting!;
     setDeletion({ pending: true, error: null });
     try {
-      await deleteEvent(target.id, target.version);
+      await deleteEvent(
+        target.id,
+        target.version,
+        scope ? { scope, occurrenceStart: target.occurrenceStart! } : undefined,
+      );
     } catch (error) {
       setDeletion({
         pending: false,
@@ -427,7 +513,7 @@ function Workspace({
       }`,
     );
     focusRequest.current = {
-      selector: `[data-entry="event:${event.id}"]`,
+      selector: `[data-entry="${entryKey({ kind: 'event', ...pickPlace(event) })}"]`,
       after: data,
     };
     items.refresh();
@@ -580,7 +666,8 @@ function Workspace({
             onDragCancel={() => setDragLabel(null)}
             onDragEnd={(event) => {
               setDragLabel(null);
-              perform(outcomeOfDrag(event));
+              const source = event.active.data.current as DragData;
+              perform(outcomeOfDrag(event), source.item);
             }}
           >
             {view === 'month' ? (
@@ -617,7 +704,8 @@ function Workspace({
         }}
         onDelete={(event) => {
           setDeletion({ pending: false, error: null });
-          setDeleting(event);
+          if (event.isRecurring) setScopingDelete(event);
+          else setDeleting({ event });
         }}
       />
       <EventEditorDialog
@@ -628,6 +716,41 @@ function Workspace({
         onSaved={saved}
         onConflict={items.refresh}
       />
+      <ScopeDialog
+        open={scopingDelete !== null}
+        action="delete"
+        title={scopingDelete?.title ?? ''}
+        onChoose={(scope) => {
+          setDeleting({ event: scopingDelete!, scope });
+          setScopingDelete(null);
+        }}
+        onCancel={() => setScopingDelete(null)}
+      />
+      <ScopeDialog
+        open={scopingMove !== null}
+        action="move"
+        title={scopingMove?.change.item.title ?? ''}
+        onChoose={(scope) => void moveSeries(scopingMove!, scope)}
+        onCancel={() => {
+          focusEntry(scopingMove!.original);
+          setScopingMove(null);
+        }}
+      />
+      <ConfirmDialog
+        open={resettingMove !== null}
+        title="Reset changed occurrences?"
+        confirmLabel="Move and reset"
+        pendingLabel="Moving…"
+        pending={false}
+        onConfirm={() => {
+          focusEntry(resettingMove!.change.item);
+          changes.apply(resettingMove!.change);
+          setResettingMove(null);
+        }}
+        onCancel={() => setResettingMove(null)}
+      >
+        <p>{resettingMove?.warning}</p>
+      </ConfirmDialog>
       <ConfirmDialog
         open={deleting !== null}
         title="Delete event?"
@@ -638,10 +761,30 @@ function Workspace({
         onConfirm={confirmDelete}
         onCancel={() => setDeleting(null)}
       >
-        <p>“{deleting?.title}” will be deleted. This cannot be undone.</p>
+        <p>
+          {deleting?.scope
+            ? `${scopeNames[deleting.scope]} of “${deleting.event.title}” will be deleted.`
+            : `“${deleting?.event.title}” will be deleted.`}{' '}
+          This cannot be undone.
+        </p>
       </ConfirmDialog>
     </div>
   );
+}
+
+type EventChange = Extract<Change, { type: 'event' }>;
+
+interface SeriesMove {
+  change: EventChange;
+  /** The entry as it was before the move. */
+  original: CalendarItem;
+}
+
+const pickPlace = ({ id, occurrenceStart }: Saved) => ({ id, occurrenceStart });
+
+/** The time of day a timed entry starts, as `HH:MM` in a zone. */
+function localTimeIn(item: CalendarItem, zone: string): string {
+  return timeText(localParts(item.startUtc!, zone).minutes);
 }
 
 /** Where an entry now is, for announcements: "Tuesday 29 December 2026, 11:00". */

@@ -3,6 +3,7 @@ using Nexus.Api.Common;
 using Nexus.Api.Security;
 using Nexus.Application.Calendars;
 using Nexus.Application.Common;
+using Nexus.Domain.Calendars;
 
 namespace Nexus.Api.Calendars;
 
@@ -51,13 +52,13 @@ public static class CalendarEndpoints
 
         calendar.MapGet("events/{id:guid}", GetEventAsync)
             .WithName("GetCalendarEvent")
-            .WithSummary("One event.")
+            .WithSummary("One event, or with occurrenceStart one occurrence of a series.")
             .Produces<EventResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         calendar.MapPut("events/{id:guid}", UpdateEventAsync)
             .WithName("UpdateCalendarEvent")
-            .WithSummary("Replaces an event's editable fields. Needs the current version.")
+            .WithSummary("Replaces an event's editable fields. Needs the current version, and for a series a scope.")
             .Produces<EventResponse>()
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -73,7 +74,7 @@ public static class CalendarEndpoints
 
         calendar.MapDelete("events/{id:guid}", DeleteEventAsync)
             .WithName("DeleteCalendarEvent")
-            .WithSummary("Deletes an event. Needs the current version.")
+            .WithSummary("Deletes an event, or part of a series. Needs the current version.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -114,6 +115,7 @@ public static class CalendarEndpoints
         Guid? calendarId = Guid.TryParse(request.CalendarId, out var parsed) ? parsed : null;
         var schedule = Schedule(
             errors, request.StartDate, request.EndDate, request.StartLocal, request.EndLocal, request.TimeZoneId);
+        var recurrence = Recurrence(errors, request.Recurrence);
         if (errors.HasErrors)
         {
             return TypedResults.ValidationProblem(errors.ToDictionary());
@@ -121,7 +123,7 @@ public static class CalendarEndpoints
 
         var result = await service.CreateEventAsync(
             new CreateEventCommand(
-                calendarId, request.Title, request.Description, request.Location, request.AllDay, schedule),
+                calendarId, request.Title, request.Description, request.Location, request.AllDay, schedule, recurrence),
             cancellationToken);
         Log(loggerFactory, result, "created");
         return result is ServiceResult<EventModel>.Invalid invalid && invalid.Errors.ContainsKey("timeZoneId")
@@ -129,11 +131,20 @@ public static class CalendarEndpoints
             : result.ToCreated(EventResponse.From, created => $"{ApiRoutes.V1}/calendar/events/{created.Id}");
     }
 
-    private static async Task<IResult> GetEventAsync(Guid id, ICalendarService service, CancellationToken cancellationToken) =>
-        (await service.GetEventAsync(id, cancellationToken)).ToHttp(EventResponse.From);
+    private static async Task<IResult> GetEventAsync(
+        Guid id, string? occurrenceStart, ICalendarService service, CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        var occurrence = LocalTime(errors, "occurrenceStart", occurrenceStart);
+        return errors.HasErrors
+            ? TypedResults.ValidationProblem(errors.ToDictionary())
+            : (await service.GetEventAsync(id, occurrence, cancellationToken)).ToHttp(EventResponse.From);
+    }
 
     private static async Task<IResult> UpdateEventAsync(
         Guid id,
+        string? scope,
+        string? occurrenceStart,
         UpdateEventRequest request,
         ICalendarService service,
         ILoggerFactory loggerFactory,
@@ -142,6 +153,8 @@ public static class CalendarEndpoints
         var errors = new ValidationErrors();
         var schedule = Schedule(
             errors, request.StartDate, request.EndDate, request.StartLocal, request.EndLocal, request.TimeZoneId);
+        var recurrence = Recurrence(errors, request.Recurrence);
+        var target = Target(errors, scope, occurrenceStart);
         if (errors.HasErrors)
         {
             return TypedResults.ValidationProblem(errors.ToDictionary());
@@ -150,7 +163,8 @@ public static class CalendarEndpoints
         var result = await service.UpdateEventAsync(
             id,
             new UpdateEventCommand(
-                request.Title, request.Description, request.Location, request.AllDay, schedule, request.Version),
+                request.Title, request.Description, request.Location, request.AllDay, schedule, request.Version,
+                recurrence, target),
             cancellationToken);
         Log(loggerFactory, result, "updated");
         return Answer(result);
@@ -158,6 +172,8 @@ public static class CalendarEndpoints
 
     private static async Task<IResult> RescheduleEventAsync(
         Guid id,
+        string? scope,
+        string? occurrenceStart,
         RescheduleEventRequest request,
         ICalendarService service,
         ILoggerFactory loggerFactory,
@@ -166,13 +182,14 @@ public static class CalendarEndpoints
         var errors = new ValidationErrors();
         var schedule = Schedule(
             errors, request.StartDate, request.EndDate, request.StartLocal, request.EndLocal, request.TimeZoneId);
+        var target = Target(errors, scope, occurrenceStart);
         if (errors.HasErrors)
         {
             return TypedResults.ValidationProblem(errors.ToDictionary());
         }
 
         var result = await service.RescheduleEventAsync(
-            id, new RescheduleEventCommand(schedule, request.Version), cancellationToken);
+            id, new RescheduleEventCommand(schedule, request.Version, target), cancellationToken);
         Log(loggerFactory, result, "rescheduled");
         return Answer(result);
     }
@@ -180,18 +197,37 @@ public static class CalendarEndpoints
     private static async Task<IResult> DeleteEventAsync(
         Guid id,
         string? version,
+        string? scope,
+        string? occurrenceStart,
         ICalendarService service,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
         var errors = new ValidationErrors();
         var expected = TextRules.RequireVersion(errors, version);
+        var target = Target(errors, scope, occurrenceStart);
         if (errors.HasErrors)
         {
             return TypedResults.ValidationProblem(errors.ToDictionary());
         }
 
-        var result = await service.DeleteEventAsync(id, expected, cancellationToken);
+        // Deleting part of a series needs to say which part. An event that does not repeat names none.
+        if (target.Scope is null)
+        {
+            var existing = await service.GetEventAsync(id, null, cancellationToken);
+            if (existing is ServiceResult<EventModel>.Ok { Value.Rule: not null })
+            {
+                errors.Add("scope", CalendarRules.ScopeRequiredMessage);
+                return TypedResults.ValidationProblem(errors.ToDictionary());
+            }
+        }
+        else if (target.Scope != EditScope.Series && target.OccurrenceStart is null)
+        {
+            errors.Add("occurrenceStart", CalendarRules.OccurrenceRequiredMessage);
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        var result = await service.DeleteEventAsync(id, expected, target, cancellationToken);
         if (result is ServiceResult.Ok)
         {
             loggerFactory.CreateLogger(Category).LogInformation("Event {EventId} deleted.", id);
@@ -200,10 +236,87 @@ public static class CalendarEndpoints
         return result.ToNoContent();
     }
 
-    private static IResult Answer(ServiceResult<EventModel> result) =>
-        result is ServiceResult<EventModel>.Invalid invalid && invalid.Errors.ContainsKey("timeZoneId")
-            ? CalendarProblems.InvalidTimeZone(invalid.Errors.ToDictionary())
-            : result.ToHttp(EventResponse.From);
+    private static IResult Answer(ServiceResult<EventModel> result)
+    {
+        if (result is ServiceResult<EventModel>.Invalid invalid)
+        {
+            if (invalid.Errors.ContainsKey("timeZoneId"))
+            {
+                return CalendarProblems.InvalidTimeZone(invalid.Errors.ToDictionary());
+            }
+
+            if (invalid.Errors.TryGetValue("scope", out var messages)
+                && messages.Contains(CalendarRules.NoLaterOccurrencesMessage))
+            {
+                return TypedResults.ValidationProblem(
+                    invalid.Errors.ToDictionary(),
+                    extensions: new Dictionary<string, object?> { ["code"] = "series_has_no_later_occurrences" });
+            }
+        }
+
+        return result.ToHttp(EventResponse.From);
+    }
+
+    private static EditTarget Target(ValidationErrors errors, string? scope, string? occurrenceStart)
+    {
+        EditScope? chosen = null;
+        if (scope is not null)
+        {
+            if (EnumNames<EditScope>.TryParse(scope, out var parsed))
+            {
+                chosen = parsed;
+            }
+            else
+            {
+                errors.Add("scope", $"The scope must be one of: {EnumNames<EditScope>.List}.");
+            }
+        }
+
+        return new EditTarget(chosen, LocalTime(errors, "occurrenceStart", occurrenceStart));
+    }
+
+    private static RecurrenceInput? Recurrence(ValidationErrors errors, RecurrenceRequest? request)
+    {
+        if (request is null)
+        {
+            return null;
+        }
+
+        var frequency = Name<RecurrenceFrequency>(errors, "recurrence.frequency", request.Frequency);
+        var monthly = request.MonthlyMode is null
+            ? null
+            : (MonthlyMode?)Name<MonthlyMode>(errors, "recurrence.monthlyMode", request.MonthlyMode);
+        var end = request.Ends is null ? RecurrenceEnd.Never : Name<RecurrenceEnd>(errors, "recurrence.ends", request.Ends);
+
+        var weekdays = new List<DayOfWeek>();
+        foreach (var name in request.Weekdays ?? [])
+        {
+            if (name is not null && WeekdayNames.TryParse(name, out var day))
+            {
+                weekdays.Add(day);
+            }
+            else
+            {
+                errors.Add("recurrence.weekdays", "The days must be two-letter names from mo to su.");
+            }
+        }
+
+        return new RecurrenceInput(
+            frequency, request.Interval, weekdays, monthly, end,
+            QueryParsing.Date(errors, "recurrence.until", "end date", request.Until), request.Count);
+    }
+
+    private static T Name<T>(ValidationErrors errors, string field, string? value)
+        where T : struct, Enum
+    {
+        if (value is not null && EnumNames<T>.TryParse(value, out var parsed))
+        {
+            return parsed;
+        }
+
+        errors.Add(field, $"The value must be one of: {EnumNames<T>.List}.");
+        return default;
+    }
 
     private static ScheduleInput Schedule(
         ValidationErrors errors,

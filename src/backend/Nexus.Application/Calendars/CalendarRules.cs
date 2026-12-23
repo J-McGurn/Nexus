@@ -19,6 +19,11 @@ public static class CalendarRules
     public const string CalendarHoldsNoEventsMessage = "Events cannot be added to this calendar.";
     public const string InvalidTimeZoneMessage = "The time zone must be an IANA name, such as Europe/London.";
     public const string EndNotAfterStartMessage = "The end must be after the start.";
+    public const string ScopeRequiredMessage = "Say which occurrences to change: occurrence, following or series.";
+    public const string OccurrenceRequiredMessage = "Say which occurrence to change.";
+    public const string NoLaterOccurrencesMessage = "There are no later occurrences to change.";
+    public const string OneOccurrenceCannotRepeatMessage =
+        "One occurrence cannot repeat differently. Change this and following, or all occurrences.";
 
     public static (string Title, string? Description, string? Location) ValidateText(
         ValidationErrors errors, string? title, string? description, string? location)
@@ -38,10 +43,52 @@ public static class CalendarRules
 
     /// <summary>The schedule that the input describes, or null with the reasons added to <paramref name="errors"/>.</summary>
     public static EventSchedule? ValidateSchedule(
-        ValidationErrors errors, bool allDay, ScheduleInput input, out IReadOnlySet<LocalTimeAdjustment> adjustments)
+        ValidationErrors errors,
+        bool allDay,
+        ScheduleInput input,
+        out IReadOnlySet<LocalTimeAdjustment> adjustments,
+        bool keepWallClock = false)
     {
         adjustments = new HashSet<LocalTimeAdjustment>();
-        return allDay ? AllDay(errors, input) : Timed(errors, input, out adjustments);
+        return allDay ? AllDay(errors, input) : Timed(errors, input, keepWallClock, out adjustments);
+    }
+
+    /// <summary>
+    /// The rule that the input describes, without the end of one that ends after a number of occurrences: the service
+    /// works that date out. Null with the reasons added to <paramref name="errors"/>.
+    /// </summary>
+    public static RecurrenceRule? ValidateRecurrence(ValidationErrors errors, RecurrenceInput input)
+    {
+        var valid = true;
+        if (input.Interval is < 1 or > RecurrenceRule.IntervalMax)
+        {
+            errors.Add("recurrence.interval", $"The interval must be a number from 1 to {RecurrenceRule.IntervalMax}.");
+            valid = false;
+        }
+
+        if (input.Frequency == RecurrenceFrequency.Weekly && input.Weekdays.Count == 0)
+        {
+            errors.Add("recurrence.weekdays", "Choose at least one day.");
+            valid = false;
+        }
+
+        if (input.End == RecurrenceEnd.OnDate && (input.Until is not { } until || !EventSchedule.IsInRange(until)))
+        {
+            errors.Add("recurrence.until", "Give the date the repeat ends on.");
+            valid = false;
+        }
+
+        if (input.End == RecurrenceEnd.After && input.Count is not (>= 1 and <= RecurrenceRule.CountMax))
+        {
+            errors.Add("recurrence.count", $"The number of occurrences must be from 1 to {RecurrenceRule.CountMax}.");
+            valid = false;
+        }
+
+        return valid
+            ? RecurrenceRule.Create(
+                input.Frequency, input.Interval ?? 1, input.Weekdays, input.Monthly,
+                input.End == RecurrenceEnd.OnDate ? input.Until : null)
+            : null;
     }
 
     public static void ValidateDisplay(ValidationErrors errors, UpdateCalendarCommand command)
@@ -118,7 +165,7 @@ public static class CalendarRules
     }
 
     private static EventSchedule? Timed(
-        ValidationErrors errors, ScheduleInput input, out IReadOnlySet<LocalTimeAdjustment> adjustments)
+        ValidationErrors errors, ScheduleInput input, bool keepWallClock, out IReadOnlySet<LocalTimeAdjustment> adjustments)
     {
         adjustments = new HashSet<LocalTimeAdjustment>();
         if (input.StartLocal is null)
@@ -152,7 +199,7 @@ public static class CalendarRules
             return null;
         }
 
-        var schedule = EventSchedule.Timed(start, end, zone, out adjustments);
+        var schedule = EventSchedule.Timed(start, end, zone, out adjustments, keepWallClock);
         if (schedule is null)
         {
             errors.Add("endLocal", EndNotAfterStartMessage);

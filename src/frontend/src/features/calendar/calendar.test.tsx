@@ -496,6 +496,226 @@ describe('moving entries with the keyboard', () => {
   });
 });
 
+describe('repeating events', () => {
+  /** Stand-up on the Wednesdays of 16, 23 and 30 December and 6 January. */
+  function series(api: FakeApi) {
+    return api.calendar.addEvent(owner, {
+      title: 'Stand-up',
+      startLocal: '2026-12-16T09:00',
+      endLocal: '2026-12-16T09:15',
+      recurrence: {
+        frequency: 'weekly',
+        interval: 1,
+        weekdays: ['we'],
+        monthlyMode: null,
+        until: '2027-01-06',
+      },
+    });
+  }
+
+  const occurrences = () =>
+    screen.getAllByRole('button', { name: /Stand-up,/ });
+  const scope = (name: string) => screen.getByRole('radio', { name });
+  const onDay = (date: string) =>
+    within(day(date)).getByRole('button', { name: /,.*repeats/ });
+
+  it('creates one with a preview of what the rule means', async () => {
+    const api = setUp();
+    const user = await open();
+    day(today).focus();
+    await user.keyboard('{Enter}');
+    const dialog = await screen.findByRole('dialog', { name: 'New event' });
+    await user.type(within(dialog).getByLabelText(/^Title/), 'Stand-up');
+
+    await user.selectOptions(within(dialog).getByLabelText('Repeat'), 'weekly');
+    expect(
+      within(dialog).getByRole('button', { name: 'Wednesday' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await user.selectOptions(within(dialog).getByLabelText('Ends'), 'after');
+    const times = within(dialog).getByLabelText('Times');
+    await user.clear(times);
+    await user.type(times, '3');
+
+    expect(
+      within(dialog).getAllByText(/^Every week on Wednesday, 3 times/).length,
+    ).toBeGreaterThan(0);
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(3);
+    await expectNoAccessibilityViolations();
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create event' }),
+    );
+
+    await waitFor(() => expect(occurrences()).toHaveLength(3));
+    expect(api.calendar.events[0]!.recurrence).toMatchObject({
+      frequency: 'weekly',
+      weekdays: ['we'],
+      until: '2027-01-06',
+    });
+  });
+
+  it('asks which occurrences before saving, and cancelling changes nothing', async () => {
+    const api = setUp();
+    series(api);
+    const user = await open();
+    await waitFor(() => expect(occurrences()).toHaveLength(4));
+
+    await user.click(onDay('2026-12-30'));
+    const details = await screen.findByRole('dialog', { name: 'Stand-up' });
+    expect(
+      await within(details).findByText(/^Every week on Wednesday, until/),
+    ).toBeInTheDocument();
+    await user.click(within(details).getByRole('button', { name: 'Edit' }));
+    const editor = await screen.findByRole('dialog', { name: 'Edit event' });
+    await user.type(within(editor).getByLabelText('Location'), 'Room 4');
+    await user.click(
+      within(editor).getByRole('button', { name: 'Save changes' }),
+    );
+
+    let question = await screen.findByRole('dialog', {
+      name: 'Save “Stand-up”',
+    });
+    expect(scope('This occurrence')).toBeChecked();
+    await expectNoAccessibilityViolations();
+    await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+    expect(api.matching('PUT', /calendar\/events/)).toHaveLength(0);
+    expect(within(editor).getByLabelText('Location')).toHaveValue('Room 4');
+
+    await user.click(
+      within(editor).getByRole('button', { name: 'Save changes' }),
+    );
+    question = await screen.findByRole('dialog', { name: 'Save “Stand-up”' });
+    await user.click(within(question).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(api.calendar.exceptions).toHaveLength(1));
+    expect(api.calendar.exceptions[0]).toMatchObject({
+      key: '2026-12-30T09:00',
+      values: { location: 'Room 4' },
+    });
+    expect(api.matching('PUT', /scope=occurrence/)[0]!.body).not.toHaveProperty(
+      'recurrence',
+    );
+  });
+
+  it('cannot change the rule of one occurrence, and warns before resetting changes', async () => {
+    const api = setUp();
+    const event = series(api);
+    api.calendar.exceptions.push({
+      eventId: event.id,
+      key: '2027-01-06T09:00',
+      cancelled: false,
+      values: { title: 'Special' },
+    });
+    const user = await open();
+    await waitFor(() => expect(occurrences()).toHaveLength(3));
+    await user.click(onDay('2026-12-30'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const editor = await screen.findByRole('dialog', { name: 'Edit event' });
+
+    for (const [label, value] of [
+      ['Start time', '10:00'],
+      ['End time', '10:15'],
+    ] as const) {
+      const time = within(editor).getByLabelText(label);
+      await user.clear(time);
+      await user.type(time, value);
+    }
+    await user.selectOptions(within(editor).getByLabelText('Ends'), 'never');
+    await user.click(
+      within(editor).getByRole('button', { name: 'Save changes' }),
+    );
+    const question = await screen.findByRole('dialog', {
+      name: 'Save “Stand-up”',
+    });
+    expect(screen.queryByRole('radio', { name: 'This occurrence' })).toBeNull();
+    await user.click(scope('All occurrences'));
+    await user.click(within(question).getByRole('button', { name: 'Save' }));
+
+    const warning = await screen.findByRole('dialog', {
+      name: 'Reset changed occurrences?',
+    });
+    expect(warning).toHaveTextContent(
+      'This resets the 1 individually changed occurrence to the series.',
+    );
+    await user.click(
+      within(warning).getByRole('button', { name: 'Save and reset' }),
+    );
+    await waitFor(() =>
+      expect(api.calendar.events[0]!.startLocal).toBe('2026-12-16T10:00'),
+    );
+  });
+
+  it('deletes one occurrence, then this and following, naming what goes', async () => {
+    const api = setUp();
+    series(api);
+    const user = await open();
+    await waitFor(() => expect(occurrences()).toHaveLength(4));
+
+    async function remove(date: string, which: string) {
+      await user.click(onDay(date));
+      await user.click(await screen.findByRole('button', { name: 'Delete' }));
+      const question = await screen.findByRole('dialog', {
+        name: 'Delete “Stand-up”',
+      });
+      await user.click(scope(which));
+      await user.click(
+        within(question).getByRole('button', { name: 'Delete' }),
+      );
+      const confirm = await screen.findByRole('dialog', {
+        name: 'Delete event?',
+      });
+      expect(confirm).toHaveTextContent(`${which} of “Stand-up”`);
+      await user.click(
+        within(confirm).getByRole('button', { name: 'Delete event' }),
+      );
+    }
+
+    await remove('2026-12-30', 'This occurrence');
+    await waitFor(() => expect(occurrences()).toHaveLength(3));
+    await remove('2027-01-06', 'This and following occurrences');
+    await waitFor(() => expect(occurrences()).toHaveLength(2));
+    expect(api.calendar.events[0]!.recurrence!.until).toBe('2027-01-05');
+  });
+
+  it('asks which occurrences a keyboard move is for, and keeps focus on the entry', async () => {
+    const api = setUp();
+    series(api);
+    const user = await open();
+    await waitFor(() => expect(occurrences()).toHaveLength(4));
+
+    onDay('2026-12-30').focus();
+    await user.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    let question = await screen.findByRole('dialog', {
+      name: 'Move “Stand-up”',
+    });
+    // Nothing moves until the question is answered.
+    expect(api.matching('POST', /reschedule/)).toHaveLength(0);
+    await user.click(within(question).getByRole('button', { name: 'Move' }));
+
+    await waitFor(() => expect(api.calendar.exceptions).toHaveLength(1));
+    await waitFor(() =>
+      expect(
+        within(day('2026-12-31')).getByRole('button', { name: /Stand-up,/ }),
+      ).toHaveFocus(),
+    );
+
+    onDay('2027-01-06').focus();
+    await user.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    question = await screen.findByRole('dialog', { name: 'Move “Stand-up”' });
+    await user.click(scope('All occurrences'));
+    await user.click(within(question).getByRole('button', { name: 'Move' }));
+    const warning = await screen.findByRole('dialog', {
+      name: 'Reset changed occurrences?',
+    });
+    await user.click(
+      within(warning).getByRole('button', { name: 'Move and reset' }),
+    );
+
+    await waitFor(() =>
+      expect(api.calendar.events[0]!.startLocal).toBe('2026-12-17T09:00'),
+    );
+  });
+});
+
 describe('the keyboard in the grid', () => {
   it('moves by slots, weeks and periods', async () => {
     setUp();

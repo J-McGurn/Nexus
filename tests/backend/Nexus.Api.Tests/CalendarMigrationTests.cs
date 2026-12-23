@@ -65,6 +65,33 @@ public sealed class CalendarMigrationTests
                     VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Personal', 'Another', 'blue', true, 3, now(), now())
                     """));
 
+            // An occurrence hangs from a series of the same owner and calendar, once for each date it replaces.
+            const string Series = "00000000-0000-0000-0000-0000000000e1";
+            await scalar($"""
+                INSERT INTO "CalendarEvents" ("Id", "OwnerId", "CalendarId", "Origin", "Title", "CreatedUtc", "UpdatedUtc", "IsAllDay", "StartDate", "EndDate", "RecurrenceRule")
+                VALUES ('{Series}', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000000c1', 'Nexus', 'Series', now(), now(), true, '2026-12-23', '2026-12-24', 'FREQ=DAILY')
+                """);
+            string Occurrence(string owner, string calendar, string day, string extra = "", string values = "") => Insert(
+                owner, calendar, AllDay + ", \"RecurringEventId\", \"OriginalStartLocal\"" + extra,
+                $"true, '2026-12-25', '2026-12-26', '{Series}', '{day} 00:00'{values}");
+
+            await scalar(Occurrence("1", "1", "2026-12-25"));
+            Assert.Equal(
+                "IX_CalendarEvents_RecurringEventId_OriginalStartLocal_Original~",
+                await RefusedByAsync(Occurrence("1", "1", "2026-12-25")));
+            Assert.Equal(
+                "FK_CalendarEvents_CalendarEvents_OwnerId_CalendarId_RecurringE~",
+                await RefusedByAsync(Occurrence("2", "2", "2026-12-26")));
+            Assert.Equal(
+                "CK_CalendarEvents_Series",
+                await RefusedByAsync(Occurrence("1", "1", "2026-12-27", ", \"RecurrenceRule\"", ", 'FREQ=DAILY'")));
+            Assert.Equal(
+                "CK_CalendarEvents_Series",
+                await RefusedByAsync(Insert("1", "1", AllDay + ", \"Status\"", "true, '2026-12-25', '2026-12-26', 'Cancelled'")));
+
+            await scalar($"""DELETE FROM "CalendarEvents" WHERE "Id" = '{Series}' """);
+            Assert.Equal(0L, await scalar("""SELECT count(*) FROM "CalendarEvents" WHERE "RecurringEventId" IS NOT NULL"""));
+
             // Removing a calendar removes its events.
             await scalar("""DELETE FROM "Calendars" WHERE "OwnerId" = '00000000-0000-0000-0000-000000000001' """);
             Assert.Equal(0L, await scalar("""SELECT count(*) FROM "CalendarEvents" """));

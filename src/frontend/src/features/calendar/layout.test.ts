@@ -26,6 +26,9 @@ function item(values: Partial<CalendarItem>): CalendarItem {
     completed: false,
     overdue: false,
     archived: false,
+    isRecurring: false,
+    isException: false,
+    occurrenceStart: null,
     ...values,
   };
 }

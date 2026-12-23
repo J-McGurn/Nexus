@@ -24,6 +24,8 @@ const paths = {
   chevronRight: 'M9 6l6 6-6 6',
   chevronLeft: 'M15 6l-6 6 6 6',
   flag: 'M6 21V4M6 4h11l-2.5 4L17 12H6',
+  repeat:
+    'M4 12V9a3 3 0 0 1 3-3h12M16 3l3 3-3 3M20 12v3a3 3 0 0 1-3 3H5M8 21l-3-3 3-3',
   more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
   plus: 'M12 5v14M5 12h14',
   textSmaller: 'M3 18 8.5 6 14 18M5 14h7M16 9h6',

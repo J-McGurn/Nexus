@@ -16,7 +16,11 @@ namespace Nexus.Infrastructure.Calendars;
 /// and projects are only read here, for their dates.
 /// </summary>
 public sealed class CalendarService(
-    NexusDbContext db, ICurrentUser currentUser, TimeProvider time, IUserPreferencesService preferences)
+    NexusDbContext db,
+    ICurrentUser currentUser,
+    TimeProvider time,
+    IUserPreferencesService preferences,
+    IRecurrenceExpander expander)
     : ICalendarService
 {
     public async Task<IReadOnlyList<CalendarModel>> ListCalendarsAsync(CancellationToken cancellationToken) =>
@@ -94,21 +98,7 @@ public sealed class CalendarService(
 
         // One more than the limit from each source is enough to know that there is more.
         const int Fetch = CalendarRules.ItemsMax + 1;
-        var events = db.CalendarEvents.AsNoTracking().Where(e => e.OwnerId == ownerId);
-
-        var allDay = await events
-            .Where(e => e.IsAllDay && e.StartDate < toDay && e.EndDate > fromDay)
-            .OrderBy(e => e.StartDate).ThenBy(e => e.Id)
-            .Take(Fetch)
-            .Select(e => new { Event = e, Version = EF.Property<uint>(e, ConcurrencyToken.ColumnName) })
-            .ToListAsync(cancellationToken);
-
-        var timed = await events
-            .Where(e => !e.IsAllDay && e.StartUtc < end && e.EndUtc > start)
-            .OrderBy(e => e.StartUtc).ThenBy(e => e.Id)
-            .Take(Fetch)
-            .Select(e => new { Event = e, Version = EF.Property<uint>(e, ConcurrencyToken.ColumnName) })
-            .ToListAsync(cancellationToken);
+        var events = await EventItemsAsync(ownerId, start, end, fromDay, toDay, Fetch, cancellationToken);
 
         var tasks = await db.Tasks.AsNoTracking()
             .Where(t => t.OwnerId == ownerId && t.DueDate >= fromDay && t.DueDate < toDay && t.Status != TaskItemStatus.Cancelled)
@@ -133,11 +123,7 @@ public sealed class CalendarService(
             .Select(p => new { p.Id, p.Name, p.Status, p.TargetDate, Version = EF.Property<uint>(p, ConcurrencyToken.ColumnName) })
             .ToListAsync(cancellationToken);
 
-        var items = allDay.Concat(timed)
-            .Select(row => new CalendarItem(
-                CalendarItemKind.Event, row.Event.Id, row.Event.CalendarId, row.Event.Title, row.Event.IsAllDay,
-                row.Event.StartDate, row.Event.EndDate, row.Event.StartUtc, row.Event.EndUtc, row.Event.TimeZoneId,
-                ConcurrencyToken.Format(row.Version)))
+        var items = events
             .Concat(tasks.Select(t => new CalendarItem(
                 CalendarItemKind.Task, t.Id, calendars[CalendarKind.Tasks], t.Title, true,
                 t.DueDate, t.DueDate!.Value.AddDays(1), null, null, null, ConcurrencyToken.Format(t.Version))
@@ -166,17 +152,52 @@ public sealed class CalendarService(
             truncated ? items.GetRange(0, CalendarRules.ItemsMax) : items, truncated));
     }
 
-    public async Task<ServiceResult<EventModel>> GetEventAsync(Guid id, CancellationToken cancellationToken)
+    public async Task<ServiceResult<EventModel>> GetEventAsync(
+        Guid id, DateTime? occurrenceStart, CancellationToken cancellationToken)
     {
         var ownerId = currentUser.GetRequiredUserId();
         var row = await db.CalendarEvents.AsNoTracking()
-            .Where(e => e.OwnerId == ownerId && e.Id == id)
+            .Where(e => e.OwnerId == ownerId && e.Id == id && e.RecurringEventId == null)
             .Select(e => new { Event = e, Version = EF.Property<uint>(e, ConcurrencyToken.ColumnName) })
             .SingleOrDefaultAsync(cancellationToken);
+        if (row is null)
+        {
+            return new ServiceResult<EventModel>.NotFound();
+        }
 
-        return row is null
-            ? new ServiceResult<EventModel>.NotFound()
-            : new ServiceResult<EventModel>.Ok(ToModel(row.Event, row.Version));
+        var series = row.Event;
+        if (series.RecurrenceRule is null)
+        {
+            return new ServiceResult<EventModel>.Ok(ToModel(series, row.Version));
+        }
+
+        var rule = RuleOf(series);
+        var exceptions = await db.CalendarEvents.AsNoTracking()
+            .Where(e => e.OwnerId == ownerId && e.RecurringEventId == id)
+            .ToListAsync(cancellationToken);
+        if (occurrenceStart is not { } key)
+        {
+            return new ServiceResult<EventModel>.Ok(
+                ToModel(series, row.Version) with { Rule = rule, ExceptionCount = exceptions.Count });
+        }
+
+        var changed = exceptions.SingleOrDefault(e => e.OriginalStartLocal == key);
+        if (changed?.Status == EventStatus.Cancelled || (changed is null && !Produces(series.Schedule, rule, key)))
+        {
+            return new ServiceResult<EventModel>.NotFound();
+        }
+
+        var shown = changed ?? series;
+        var schedule = changed?.Schedule ?? series.Schedule.On(DateOnly.FromDateTime(key));
+        return new ServiceResult<EventModel>.Ok(ToModel(shown, row.Version) with
+        {
+            Id = series.Id,
+            Schedule = schedule,
+            Rule = rule,
+            OccurrenceStart = key,
+            IsException = changed is not null,
+            ExceptionCount = exceptions.Count,
+        });
     }
 
     public async Task<ServiceResult<EventModel>> CreateEventAsync(
@@ -185,7 +206,22 @@ public sealed class CalendarService(
         var errors = new ValidationErrors();
         var (title, description, location) = CalendarRules.ValidateText(
             errors, command.Title, command.Description, command.Location);
-        var schedule = CalendarRules.ValidateSchedule(errors, command.AllDay ?? false, command.Schedule, out var adjustments);
+        var schedule = CalendarRules.ValidateSchedule(
+            errors, command.AllDay ?? false, command.Schedule, out var adjustments, command.Recurrence is not null);
+        var rule = command.Recurrence is { } input ? CalendarRules.ValidateRecurrence(errors, input) : null;
+        if (rule is not null && schedule is not null)
+        {
+            if (!rule.CanStartOn(schedule.FirstDay))
+            {
+                errors.Add(
+                    rule.Frequency == RecurrenceFrequency.Weekly ? "recurrence.weekdays" : "recurrence.monthlyMode",
+                    "The start date is not a day that this repeat includes.");
+            }
+            else
+            {
+                rule = Ending(errors, rule, command.Recurrence!, schedule.FirstDay);
+            }
+        }
 
         var ownerId = currentUser.GetRequiredUserId();
         var kind = command.CalendarId is { } calendarId
@@ -210,11 +246,18 @@ public sealed class CalendarService(
             return new ServiceResult<EventModel>.Invalid(errors.ToDictionary());
         }
 
+        var now = time.GetStorableUtcNow();
         var created = CalendarEvent.Create(
-            ownerId, command.CalendarId!.Value, title, description, location, schedule!, time.GetStorableUtcNow());
+            ownerId, command.CalendarId!.Value, title, description, location, schedule!, now);
+        created.Repeat(rule, now);
         db.CalendarEvents.Add(created);
         await db.SaveChangesAsync(cancellationToken);
-        return new ServiceResult<EventModel>.Ok(ToModel(created, ConcurrencyToken.Read(db.Entry(created)), adjustments));
+        return new ServiceResult<EventModel>.Ok(
+            ToModel(created, ConcurrencyToken.Read(db.Entry(created)), adjustments) with
+            {
+                Rule = rule,
+                OccurrenceStart = rule is null ? null : schedule!.OccurrenceKey(schedule.FirstDay),
+            });
     }
 
     public async Task<ServiceResult<EventModel>> UpdateEventAsync(
@@ -223,7 +266,10 @@ public sealed class CalendarService(
         var errors = new ValidationErrors();
         var (title, description, location) = CalendarRules.ValidateText(
             errors, command.Title, command.Description, command.Location);
-        var schedule = CalendarRules.ValidateSchedule(errors, command.AllDay ?? false, command.Schedule, out var adjustments);
+        var target = command.Target ?? new EditTarget();
+        var schedule = CalendarRules.ValidateSchedule(
+            errors, command.AllDay ?? false, command.Schedule, out var adjustments, command.Recurrence is not null);
+        var rule = command.Recurrence is { } input ? CalendarRules.ValidateRecurrence(errors, input) : null;
         var version = TextRules.RequireVersion(errors, command.Version);
         if (errors.HasErrors)
         {
@@ -233,20 +279,26 @@ public sealed class CalendarService(
         return await ChangeAsync(
             id,
             version,
-            calendarEvent => calendarEvent.Update(title, description, location, schedule!, time.GetStorableUtcNow()),
+            target,
             adjustments,
+            series => new Requested(title, description, location, schedule!, rule, command.Recurrence),
             cancellationToken);
     }
 
     public async Task<ServiceResult<EventModel>> RescheduleEventAsync(
         Guid id, RescheduleEventCommand command, CancellationToken cancellationToken)
     {
-        // Whether the event is all-day decides what the request must give, so the event is read first.
+        // Whether what moves is all-day decides what the request must give, so it is read first.
         var ownerId = currentUser.GetRequiredUserId();
+        var target = command.Target ?? new EditTarget();
         var allDay = await db.CalendarEvents.AsNoTracking()
-            .Where(e => e.OwnerId == ownerId && e.Id == id)
+            .Where(e => e.OwnerId == ownerId
+                && ((e.Id == id && e.RecurringEventId == null)
+                    || (e.RecurringEventId == id && e.OriginalStartLocal == target.OccurrenceStart)))
+            // The occurrence's own row, when it has one, is the one that moves.
+            .OrderByDescending(e => e.RecurringEventId != null)
             .Select(e => (bool?)e.IsAllDay)
-            .SingleOrDefaultAsync(cancellationToken);
+            .FirstOrDefaultAsync(cancellationToken);
         if (allDay is null)
         {
             return new ServiceResult<EventModel>.NotFound();
@@ -261,29 +313,72 @@ public sealed class CalendarService(
         }
 
         return await ChangeAsync(
-            id,
-            version,
-            calendarEvent => calendarEvent.Reschedule(schedule!, time.GetStorableUtcNow()),
-            adjustments,
-            cancellationToken);
+            id, version, target, adjustments, current => Moved(current, schedule!), cancellationToken);
     }
 
-    public async Task<ServiceResult> DeleteEventAsync(Guid id, uint version, CancellationToken cancellationToken)
+    public async Task<ServiceResult> DeleteEventAsync(
+        Guid id, uint version, EditTarget target, CancellationToken cancellationToken)
     {
-        var calendarEvent = await LoadAsync(id, cancellationToken);
-        if (calendarEvent is null)
+        var series = await LoadAsync(id, cancellationToken);
+        if (series is null)
         {
             return new ServiceResult.NotFound();
         }
 
-        var entry = db.Entry(calendarEvent);
+        var entry = db.Entry(series);
         if (ConcurrencyToken.Read(entry) != version)
         {
             return new ServiceResult.Conflict();
         }
 
         ConcurrencyToken.SetExpected(entry, version);
-        db.CalendarEvents.Remove(calendarEvent);
+        if (series.RecurrenceRule is not null
+            && (target.Scope is null || (target.Scope != EditScope.Series && target.OccurrenceStart is null)))
+        {
+            throw new ArgumentException("A change to a series needs a scope and an occurrence.", nameof(target));
+        }
+
+        if (series.RecurrenceRule is null || target.Scope == EditScope.Series)
+        {
+            // The database removes a series' rows with it.
+            db.CalendarEvents.Remove(series);
+        }
+        else
+        {
+            var exceptions = await ExceptionsAsync(series.Id, cancellationToken);
+            var rule = RuleOf(series);
+            var key = target.OccurrenceStart.GetValueOrDefault();
+            var changed = exceptions.SingleOrDefault(e => e.OriginalStartLocal == key);
+            if (changed?.Status == EventStatus.Cancelled || (changed is null && !Produces(series.Schedule, rule, key)))
+            {
+                return new ServiceResult.NotFound();
+            }
+
+            var day = DateOnly.FromDateTime(key);
+            var now = time.GetStorableUtcNow();
+            if (target.Scope == EditScope.Occurrence)
+            {
+                if (changed is null)
+                {
+                    changed = CalendarEvent.ForOccurrence(series, key, series.Schedule.On(day), now);
+                    db.CalendarEvents.Add(changed);
+                }
+
+                changed.Cancel(now);
+                series.Touch(now);
+            }
+            else if (day == series.Schedule.FirstDay)
+            {
+                db.CalendarEvents.Remove(series);
+            }
+            else
+            {
+                series.Repeat(rule.EndingOn(day.AddDays(-1)), now);
+                series.Touch(now);
+                db.CalendarEvents.RemoveRange(exceptions.Where(e => e.OriginalStartLocal >= key));
+            }
+        }
+
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -296,29 +391,96 @@ public sealed class CalendarService(
         return new ServiceResult.Ok();
     }
 
+    /// <summary>What a change asks for, as the occurrence that was opened should now be.</summary>
+    private sealed record Requested(
+        string Title,
+        string? Description,
+        string? Location,
+        EventSchedule Schedule,
+        RecurrenceRule? Rule,
+        RecurrenceInput? Input);
+
+    /// <summary>The event or occurrence a change starts from.</summary>
+    private sealed record Current(CalendarEvent Shown, EventSchedule Schedule, RecurrenceRule? Rule);
+
+    // A move changes the times only. The days of a series' rule move with it, and so does the date it ends on, so that
+    // it keeps its number of occurrences.
+    private static Requested Moved(Current current, EventSchedule schedule)
+    {
+        var rule = current.Rule?.MovedBy(current.Schedule.FirstDay, schedule.FirstDay);
+        if (rule?.Until is { } until)
+        {
+            var moved = until.AddDays(schedule.FirstDay.DayNumber - current.Schedule.FirstDay.DayNumber);
+            rule = rule.EndingOn(moved > EventSchedule.DateMaximum ? EventSchedule.DateMaximum : moved);
+        }
+
+        return new Requested(current.Shown.Title, current.Shown.Description, current.Shown.Location, schedule, rule, null);
+    }
+
     private async Task<ServiceResult<EventModel>> ChangeAsync(
         Guid id,
         uint version,
-        Action<CalendarEvent> change,
+        EditTarget target,
         IReadOnlySet<LocalTimeAdjustment> adjustments,
+        Func<Current, Requested> request,
         CancellationToken cancellationToken)
     {
-        var calendarEvent = await LoadAsync(id, cancellationToken);
-        if (calendarEvent is null)
+        var series = await LoadAsync(id, cancellationToken);
+        if (series is null)
         {
             return new ServiceResult<EventModel>.NotFound();
         }
 
         // Compared here so that a stale request is refused even when it would change nothing, and set as the expected
-        // value so that a change made between this check and the save is refused by the database.
-        var entry = db.Entry(calendarEvent);
+        // value so that a change made between this check and the save is refused by the database. Every change to a
+        // series also changes the series' own row, so one version covers all its occurrences.
+        var entry = db.Entry(series);
         if (ConcurrencyToken.Read(entry) != version)
         {
             return new ServiceResult<EventModel>.Conflict();
         }
 
         ConcurrencyToken.SetExpected(entry, version);
-        change(calendarEvent);
+        var now = time.GetStorableUtcNow();
+        var errors = new ValidationErrors();
+        EventModel answer;
+
+        if (series.RecurrenceRule is null)
+        {
+            var requested = request(new Current(series, series.Schedule, null));
+            var rule = requested.Rule;
+            if (rule is not null)
+            {
+                rule = Starting(errors, rule, requested.Input, requested.Schedule, series.Schedule.FirstDay, out var moved);
+                requested = requested with { Schedule = moved };
+            }
+
+            if (errors.HasErrors)
+            {
+                return new ServiceResult<EventModel>.Invalid(errors.ToDictionary());
+            }
+
+            series.Update(requested.Title, requested.Description, requested.Location, requested.Schedule, now);
+            series.Repeat(rule, now);
+            answer = ToModel(series, 0, adjustments) with
+            {
+                Rule = rule,
+                OccurrenceStart = rule is null ? null : series.Schedule.OccurrenceKey(series.Schedule.FirstDay),
+            };
+        }
+        else
+        {
+            var result = await ChangeSeriesAsync(series, target, adjustments, request, errors, now, cancellationToken);
+            if (result is null)
+            {
+                return errors.HasErrors
+                    ? new ServiceResult<EventModel>.Invalid(errors.ToDictionary())
+                    : new ServiceResult<EventModel>.NotFound();
+            }
+
+            answer = result;
+        }
+
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -328,14 +490,407 @@ public sealed class CalendarService(
             return new ServiceResult<EventModel>.Conflict();
         }
 
-        return new ServiceResult<EventModel>.Ok(ToModel(calendarEvent, ConcurrencyToken.Read(entry), adjustments));
+        // The version of whichever row now holds the series.
+        var holder = db.ChangeTracker.Entries<CalendarEvent>().Single(e => e.Entity.Id == answer.Id);
+        return new ServiceResult<EventModel>.Ok(
+            answer with { Version = ConcurrencyToken.Format(ConcurrencyToken.Read(holder)) });
     }
 
+    // Null when the occurrence does not exist, or with the reasons added to errors.
+    private async Task<EventModel?> ChangeSeriesAsync(
+        CalendarEvent series,
+        EditTarget target,
+        IReadOnlySet<LocalTimeAdjustment> adjustments,
+        Func<Current, Requested> request,
+        ValidationErrors errors,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (target.Scope is not { } scope)
+        {
+            errors.Add("scope", CalendarRules.ScopeRequiredMessage);
+            return null;
+        }
+
+        if (scope != EditScope.Series && target.OccurrenceStart is null)
+        {
+            errors.Add("occurrenceStart", CalendarRules.OccurrenceRequiredMessage);
+            return null;
+        }
+
+        var before = series.Schedule;
+        var rule = RuleOf(series);
+        var exceptions = await ExceptionsAsync(series.Id, cancellationToken);
+        var key = target.OccurrenceStart ?? before.OccurrenceKey(before.FirstDay);
+        var day = DateOnly.FromDateTime(key);
+        var changed = exceptions.SingleOrDefault(e => e.OriginalStartLocal == key);
+        if (changed?.Status == EventStatus.Cancelled || (changed is null && !Produces(before, rule, key)))
+        {
+            return null;
+        }
+
+        var current = new Current(changed ?? series, changed?.Schedule ?? before.On(day), rule);
+        var requested = request(current);
+
+        if (scope == EditScope.Occurrence)
+        {
+            // A rule that is sent back unchanged is no change.
+            if (requested.Input is not null && requested.Rule!.Pattern(day) is var pattern
+                && (pattern != rule.Pattern(day) || requested.Rule.Until != rule.Until))
+            {
+                errors.Add("recurrence", CalendarRules.OneOccurrenceCannotRepeatMessage);
+                return null;
+            }
+
+            if (changed is null)
+            {
+                changed = CalendarEvent.ForOccurrence(series, key, current.Schedule, now);
+                db.CalendarEvents.Add(changed);
+            }
+
+            changed.Update(requested.Title, requested.Description, requested.Location, requested.Schedule, now);
+            series.Touch(now);
+            return ToModel(changed, 0, adjustments) with
+            {
+                Id = series.Id,
+                Rule = rule,
+                OccurrenceStart = key,
+                IsException = true,
+            };
+        }
+
+        // The first occurrence and all that follow are the whole series.
+        var whole = scope == EditScope.Series || day == before.FirstDay;
+        if (!whole && !expander.Days(rule, before.FirstDay, EventSchedule.DateMaximum).Any(later => later > day))
+        {
+            errors.Add("scope", CalendarRules.NoLaterOccurrencesMessage);
+            return null;
+        }
+
+        // What was changed about the occurrence is changed about the series: what was left alone stays the series' own.
+        var title = requested.Title == current.Shown.Title ? series.Title : requested.Title;
+        var description = requested.Description == current.Shown.Description ? series.Description : requested.Description;
+        var location = requested.Location == current.Shown.Location ? series.Location : requested.Location;
+        var schedule = Shifted(before, whole ? before.FirstDay : day, current.Schedule, requested.Schedule);
+        if (schedule is null)
+        {
+            errors.Add("endLocal", CalendarRules.EndNotAfterStartMessage);
+            return null;
+        }
+
+        var newRule = requested.Rule;
+        if (newRule is not null)
+        {
+            newRule = Starting(
+                errors, newRule, requested.Input, schedule, whole ? before.FirstDay : day, out schedule);
+        }
+
+        if (errors.HasErrors)
+        {
+            return null;
+        }
+
+        var (oldTitle, oldDescription, oldLocation) = (series.Title, series.Description, series.Location);
+        CalendarEvent holder;
+        List<CalendarEvent> rows;
+        if (whole)
+        {
+            series.Update(title, description, location, schedule, now);
+            series.Repeat(newRule, now);
+            series.Touch(now);
+            (holder, rows) = (series, exceptions);
+        }
+        else
+        {
+            series.Repeat(rule.EndingOn(day.AddDays(-1)), now);
+            series.Touch(now);
+            holder = CalendarEvent.Create(
+                series.OwnerId, series.CalendarId, title, description, location, schedule, now);
+            holder.Repeat(newRule, now);
+            db.CalendarEvents.Add(holder);
+            rows = [.. exceptions.Where(e => e.OriginalStartLocal >= key)];
+        }
+
+        foreach (var row in rows)
+        {
+            var rowKey = row.OriginalStartLocal!.Value;
+            var rowDay = DateOnly.FromDateTime(rowKey);
+            // A row stays while the new series still has an occurrence at its date and time. The split occurrence
+            // itself is now the first of the new series, as it was asked to be.
+            var keeps = newRule is not null
+                && (whole || rowKey != key)
+                && row.OriginalStartTimeZoneId == schedule.TimeZoneId
+                && Produces(schedule, newRule, rowKey);
+            if (!keeps)
+            {
+                db.CalendarEvents.Remove(row);
+                continue;
+            }
+
+            if (!whole)
+            {
+                row.MoveToSeries(holder, now);
+            }
+
+            if (row.Status == EventStatus.Confirmed)
+            {
+                // What the row had not changed follows the series.
+                row.Update(
+                    row.Title == oldTitle ? holder.Title : row.Title,
+                    row.Description == oldDescription ? holder.Description : row.Description,
+                    row.Location == oldLocation ? holder.Location : row.Location,
+                    row.Schedule == before.On(rowDay) ? schedule.On(rowDay) : row.Schedule,
+                    now);
+            }
+        }
+
+        // The occurrence that was opened, where it is now, so that the client can find it again.
+        var opened = schedule.OccurrenceKey(requested.Schedule.FirstDay);
+        return ToModel(holder, 0, adjustments) with
+        {
+            Rule = newRule,
+            OccurrenceStart = newRule is null
+                ? null
+                : Produces(schedule, newRule, opened) ? opened : schedule.OccurrenceKey(schedule.FirstDay),
+        };
+    }
+
+    /// <summary>
+    /// The series' own times after a change to one occurrence is applied to it: the start moves by as much as the
+    /// occurrence's did, on the wall clock, and the length changes by as much. Null when nothing would be left of it.
+    /// </summary>
+    private static EventSchedule? Shifted(
+        EventSchedule series, DateOnly from, EventSchedule shown, EventSchedule requested)
+    {
+        var days = requested.FirstDay.DayNumber - shown.FirstDay.DayNumber;
+        var first = from.AddDays(days);
+        if (!EventSchedule.IsInRange(first))
+        {
+            return null;
+        }
+
+        if (requested.IsAllDay)
+        {
+            var asked = requested.EndDate!.Value.DayNumber - requested.StartDate!.Value.DayNumber;
+            var length = series.IsAllDay && shown.IsAllDay
+                ? series.EndDate!.Value.DayNumber - series.StartDate!.Value.DayNumber
+                    + asked - (shown.EndDate!.Value.DayNumber - shown.StartDate!.Value.DayNumber)
+                : asked;
+            return length >= 1 && EventSchedule.IsInRange(first.AddDays(length - 1))
+                ? EventSchedule.AllDay(first, first.AddDays(length))
+                : null;
+        }
+
+        var askedLength = requested.EndLocal!.Value - requested.StartLocal!.Value;
+        DateTime start;
+        TimeSpan span;
+        if (series.IsAllDay || shown.IsAllDay)
+        {
+            start = first.ToDateTime(TimeOnly.FromDateTime(requested.StartLocal.Value));
+            span = askedLength;
+        }
+        else
+        {
+            start = series.OccurrenceKey(from) + (requested.StartLocal.Value - shown.StartLocal!.Value);
+            span = series.EndLocal!.Value - series.StartLocal!.Value
+                + (askedLength - (shown.EndLocal!.Value - shown.StartLocal.Value));
+        }
+
+        var finish = start + span;
+        return EventSchedule.IsInRange(DateOnly.FromDateTime(start)) && EventSchedule.IsInRange(DateOnly.FromDateTime(finish))
+            ? EventSchedule.Timed(
+                start, finish, TimeZoneInfo.FindSystemTimeZoneById(requested.TimeZoneId!), out _, keepWallClock: true)
+            : null;
+    }
+
+    /// <summary>
+    /// The rule and the first day of a series that is being saved: the first day is the first one the rule includes,
+    /// and a number of occurrences becomes the date of the last of them.
+    /// </summary>
+    /// <param name="previous">The day the series started on before the change.</param>
+    private RecurrenceRule? Starting(
+        ValidationErrors errors,
+        RecurrenceRule rule,
+        RecurrenceInput? input,
+        EventSchedule schedule,
+        DateOnly previous,
+        out EventSchedule starting)
+    {
+        var from = schedule.FirstDay;
+        if (rule.Frequency == RecurrenceFrequency.Weekly && !rule.CanStartOn(from))
+        {
+            // A rule on several days, of which one was moved: the series still begins in the week it began in, moved
+            // by whole weeks only.
+            var days = from.DayNumber - previous.DayNumber;
+            from = from.AddDays(-(((days % 7) + 7) % 7));
+        }
+
+        var first = rule.FirstStartFrom(from);
+        starting = first == schedule.FirstDay ? schedule : schedule.On(first);
+        return input is null ? rule : Ending(errors, rule, input, first);
+    }
+
+    private RecurrenceRule? Ending(ValidationErrors errors, RecurrenceRule rule, RecurrenceInput input, DateOnly start)
+    {
+        if (input.End == RecurrenceEnd.After)
+        {
+            return rule.EndingOn(expander.Days(rule, start, EventSchedule.DateMaximum).Take(input.Count!.Value).Last());
+        }
+
+        if (rule.Until < start)
+        {
+            errors.Add("recurrence.until", "The repeat must not end before it starts.");
+            return null;
+        }
+
+        return rule;
+    }
+
+    private bool Produces(EventSchedule series, RecurrenceRule rule, DateTime key)
+    {
+        var day = DateOnly.FromDateTime(key);
+        return key == series.OccurrenceKey(day) && expander.Days(rule, series.FirstDay, day, day).Contains(day);
+    }
+
+    private static RecurrenceRule RuleOf(CalendarEvent series)
+    {
+        var zone = series.IsAllDay ? null : TimeZoneInfo.FindSystemTimeZoneById(series.TimeZoneId!);
+        return RecurrenceRule.TryParse(series.RecurrenceRule!, zone, out var rule)
+            ? rule
+            : throw new InvalidOperationException($"The repeat rule of event {series.Id} is not one NEXUS writes.");
+    }
+
+    private Task<List<CalendarEvent>> ExceptionsAsync(Guid seriesId, CancellationToken cancellationToken)
+    {
+        var ownerId = currentUser.GetRequiredUserId();
+        return db.CalendarEvents
+            .Where(e => e.OwnerId == ownerId && e.RecurringEventId == seriesId)
+            .ToListAsync(cancellationToken);
+    }
+
+    // A single event or a series. An occurrence's own row is reached through its series.
     private Task<CalendarEvent?> LoadAsync(Guid id, CancellationToken cancellationToken)
     {
         var ownerId = currentUser.GetRequiredUserId();
-        return db.CalendarEvents.SingleOrDefaultAsync(e => e.OwnerId == ownerId && e.Id == id, cancellationToken);
+        return db.CalendarEvents.SingleOrDefaultAsync(
+            e => e.OwnerId == ownerId && e.Id == id && e.RecurringEventId == null, cancellationToken);
     }
+
+    /// <summary>
+    /// The events and occurrences in a range: single events and changed occurrences by their own times, and the other
+    /// occurrences of each series worked out from its rule. Nothing is stored for those.
+    /// </summary>
+    private async Task<List<CalendarItem>> EventItemsAsync(
+        Guid ownerId,
+        DateTimeOffset start,
+        DateTimeOffset end,
+        DateOnly fromDay,
+        DateOnly toDay,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var events = db.CalendarEvents.AsNoTracking().Where(e => e.OwnerId == ownerId);
+        var own = events.Where(e => e.RecurrenceRule == null && e.Status == EventStatus.Confirmed);
+
+        var rows = await own
+            .Where(e => e.IsAllDay && e.StartDate < toDay && e.EndDate > fromDay)
+            .OrderBy(e => e.StartDate).ThenBy(e => e.Id)
+            .Take(limit)
+            .Select(e => new EventRow(e, EF.Property<uint>(e, ConcurrencyToken.ColumnName)))
+            .ToListAsync(cancellationToken);
+        rows.AddRange(await own
+            .Where(e => !e.IsAllDay && e.StartUtc < end && e.EndUtc > start)
+            .OrderBy(e => e.StartUtc).ThenBy(e => e.Id)
+            .Take(limit)
+            .Select(e => new EventRow(e, EF.Property<uint>(e, ConcurrencyToken.ColumnName)))
+            .ToListAsync(cancellationToken));
+
+        var series = await events
+            .Where(e => e.RecurrenceRule != null
+                && (e.RecurrenceUntilUtc == null || e.RecurrenceUntilUtc > start)
+                && (e.IsAllDay ? e.StartDate < toDay : e.StartUtc < end))
+            .OrderBy(e => e.Id)
+            .Select(e => new EventRow(e, EF.Property<uint>(e, ConcurrencyToken.ColumnName)))
+            .ToListAsync(cancellationToken);
+
+        // A changed occurrence carries its series' version, which may not be among the series read above.
+        var versions = series.ToDictionary(row => row.Event.Id, row => row.Version);
+        var missing = rows
+            .Where(row => row.Event.RecurringEventId is { } id && !versions.ContainsKey(id))
+            .Select(row => row.Event.RecurringEventId!.Value)
+            .Distinct()
+            .ToList();
+        if (missing.Count > 0)
+        {
+            var found = await events
+                .Where(e => missing.Contains(e.Id))
+                .Select(e => new { e.Id, Version = EF.Property<uint>(e, ConcurrencyToken.ColumnName) })
+                .ToListAsync(cancellationToken);
+            found.ForEach(row => versions[row.Id] = row.Version);
+        }
+
+        var items = rows.Select(row => row.Event.RecurringEventId is { } seriesId
+            ? ToItem(row.Event, row.Event.Schedule, seriesId, versions[seriesId]) with
+            {
+                IsRecurring = true,
+                IsException = true,
+                OccurrenceStart = row.Event.OriginalStartLocal,
+            }
+            : ToItem(row.Event, row.Event.Schedule, row.Event.Id, row.Version)).ToList();
+
+        var seriesIds = series.Select(row => row.Event.Id).ToList();
+        var replaced = (await events
+                .Where(e => e.RecurringEventId != null && seriesIds.Contains(e.RecurringEventId.Value))
+                .Select(e => new { e.RecurringEventId, e.OriginalStartLocal })
+                .ToListAsync(cancellationToken))
+            .Select(e => (e.RecurringEventId!.Value, e.OriginalStartLocal!.Value))
+            .ToHashSet();
+
+        foreach (var row in series)
+        {
+            var schedule = row.Event.Schedule;
+            // An occurrence that started before the range can still reach into it.
+            var length = schedule.IsAllDay
+                ? schedule.EndDate!.Value.DayNumber - schedule.StartDate!.Value.DayNumber
+                : (schedule.EndUtc!.Value - schedule.StartUtc!.Value).Days + 1;
+            var earliest = fromDay.AddDays(-length - 1);
+            foreach (var day in expander.Days(RuleOf(row.Event), schedule.FirstDay, toDay.AddDays(1), earliest))
+            {
+                if (replaced.Contains((row.Event.Id, schedule.OccurrenceKey(day))))
+                {
+                    continue;
+                }
+
+                var occurrence = schedule.On(day);
+                var inRange = occurrence.IsAllDay
+                    ? occurrence.StartDate < toDay && occurrence.EndDate > fromDay
+                    : occurrence.StartUtc < end && occurrence.EndUtc > start;
+                if (inRange)
+                {
+                    items.Add(ToItem(row.Event, occurrence, row.Event.Id, row.Version) with
+                    {
+                        IsRecurring = true,
+                        OccurrenceStart = schedule.OccurrenceKey(day),
+                    });
+                }
+            }
+
+            if (items.Count > limit * 2)
+            {
+                break;
+            }
+        }
+
+        return items;
+    }
+
+    private static CalendarItem ToItem(CalendarEvent row, EventSchedule schedule, Guid id, uint version) =>
+        new(
+            CalendarItemKind.Event, id, row.CalendarId, row.Title, schedule.IsAllDay,
+            schedule.StartDate, schedule.EndDate, schedule.StartUtc, schedule.EndUtc, schedule.TimeZoneId,
+            ConcurrencyToken.Format(version));
+
+    private sealed record EventRow(CalendarEvent Event, uint Version);
 
     private async Task<TimeZoneInfo> UserZoneAsync(CancellationToken cancellationToken)
     {

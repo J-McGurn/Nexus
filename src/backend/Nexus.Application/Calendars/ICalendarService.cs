@@ -22,7 +22,11 @@ public interface ICalendarService
     Task<ServiceResult<CalendarItems>> ListItemsAsync(
         DateTimeOffset? from, DateTimeOffset? to, CancellationToken cancellationToken);
 
-    Task<ServiceResult<EventModel>> GetEventAsync(Guid id, CancellationToken cancellationToken);
+    /// <summary>
+    /// One event. For a series, <paramref name="occurrenceStart"/> asks for one occurrence; without it, the series
+    /// itself is described.
+    /// </summary>
+    Task<ServiceResult<EventModel>> GetEventAsync(Guid id, DateTime? occurrenceStart, CancellationToken cancellationToken);
 
     Task<ServiceResult<EventModel>> CreateEventAsync(CreateEventCommand command, CancellationToken cancellationToken);
 
@@ -32,6 +36,9 @@ public interface ICalendarService
     Task<ServiceResult<EventModel>> RescheduleEventAsync(
         Guid id, RescheduleEventCommand command, CancellationToken cancellationToken);
 
-    /// <summary>Deletes an event. Needs the current version, so that an event that changed is not deleted unseen.</summary>
-    Task<ServiceResult> DeleteEventAsync(Guid id, uint version, CancellationToken cancellationToken);
+    /// <summary>
+    /// Deletes an event, or what <paramref name="target"/> names of a series. Needs the current version, so that an
+    /// event that changed is not deleted unseen.
+    /// </summary>
+    Task<ServiceResult> DeleteEventAsync(Guid id, uint version, EditTarget target, CancellationToken cancellationToken);
 }

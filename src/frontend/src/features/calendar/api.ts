@@ -31,6 +31,49 @@ export interface NexusCalendar {
   version: string;
 }
 
+export const frequencies = ['daily', 'weekly', 'monthly', 'yearly'] as const;
+export type Frequency = (typeof frequencies)[number];
+
+export const weekdays = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'] as const;
+export type Weekday = (typeof weekdays)[number];
+
+export const monthlyModes = [
+  'dayOfMonth',
+  'nthWeekday',
+  'lastWeekday',
+] as const;
+export type MonthlyMode = (typeof monthlyModes)[number];
+
+/** The rule of a series. The days a monthly or yearly rule uses come from the date the series starts on. */
+export interface Recurrence {
+  frequency: Frequency;
+  interval: number;
+  weekdays: Weekday[];
+  monthlyMode: MonthlyMode | null;
+  /** The last day an occurrence may start on. Null never ends. */
+  until: string | null;
+}
+
+/** A rule as it is sent. A number of occurrences is turned into an end date by the server. */
+export interface RecurrenceInput {
+  frequency: Frequency;
+  interval: number;
+  weekdays: Weekday[];
+  monthlyMode: MonthlyMode | null;
+  ends: 'never' | 'onDate' | 'after';
+  until: string | null;
+  count: number | null;
+}
+
+export const scopes = ['occurrence', 'following', 'series'] as const;
+export type Scope = (typeof scopes)[number];
+
+/** Which occurrences of a series a change is for. */
+export interface EditTarget {
+  scope: Scope;
+  occurrenceStart: string;
+}
+
 export const itemKinds = ['event', 'task', 'project'] as const;
 export type ItemKind = (typeof itemKinds)[number];
 
@@ -54,6 +97,11 @@ export interface CalendarItem {
   completed: boolean;
   overdue: boolean;
   archived: boolean;
+  isRecurring: boolean;
+  /** An occurrence that was changed on its own. */
+  isException: boolean;
+  /** The key that names this occurrence of its series. */
+  occurrenceStart: string | null;
 }
 
 export interface CalendarItems {
@@ -77,6 +125,11 @@ export interface CalendarEvent {
   endUtc: string | null;
   version: string;
   warnings: string[];
+  isRecurring: boolean;
+  occurrenceStart: string | null;
+  recurrence: Recurrence | null;
+  /** How many occurrences of the series were changed or deleted on their own. */
+  exceptionCount: number;
 }
 
 /** When an event happens, as it is sent: dates with an exclusive end, or wall-clock times in a zone. */
@@ -93,6 +146,7 @@ export interface EventInput extends ScheduleInput {
   description: string | null;
   location: string | null;
   allDay: boolean;
+  recurrence?: RecurrenceInput;
 }
 
 export interface CalendarPreferences {
@@ -147,6 +201,26 @@ export function parseItem(body: unknown): CalendarItem {
     completed: asBoolean(value.completed),
     overdue: asBoolean(value.overdue),
     archived: asBoolean(value.archived),
+    isRecurring: asBoolean(value.isRecurring),
+    isException: asBoolean(value.isException),
+    occurrenceStart: asNullableString(value.occurrenceStart),
+  };
+}
+
+function parseRecurrence(body: unknown): Recurrence {
+  const value = asRecord(body);
+  if (typeof value.interval !== 'number') {
+    throw new Error('An interval is missing.');
+  }
+  return {
+    frequency: asOneOf(value.frequency, frequencies),
+    interval: value.interval,
+    weekdays: asList(value.weekdays).map((day) => asOneOf(day, weekdays)),
+    monthlyMode:
+      value.monthlyMode === null
+        ? null
+        : asOneOf(value.monthlyMode, monthlyModes),
+    until: asNullableString(value.until),
   };
 }
 
@@ -168,6 +242,12 @@ export function parseEvent(body: unknown): CalendarEvent {
     endUtc: asNullableString(value.endUtc),
     version: asString(value.version),
     warnings: asList(value.warnings).map(asString),
+    isRecurring: asBoolean(value.isRecurring),
+    occurrenceStart: asNullableString(value.occurrenceStart),
+    recurrence:
+      value.recurrence === null ? null : parseRecurrence(value.recurrence),
+    exceptionCount:
+      typeof value.exceptionCount === 'number' ? value.exceptionCount : 0,
   };
 }
 
@@ -215,8 +295,27 @@ export function listItems(from: string, to: string, signal?: AbortSignal) {
   );
 }
 
-export function getEvent(id: string, signal?: AbortSignal) {
-  return getJson(eventPath(id), parseEvent, signal);
+const withQuery = (path: string, values: Record<string, string>) => {
+  const query = new URLSearchParams(values).toString();
+  return query === '' ? path : `${path}?${query}`;
+};
+
+const targetQuery = (target: EditTarget | undefined): Record<string, string> =>
+  target
+    ? { scope: target.scope, occurrenceStart: target.occurrenceStart }
+    : {};
+
+/** One event, or one occurrence of a series. */
+export function getEvent(
+  id: string,
+  occurrenceStart?: string | null,
+  signal?: AbortSignal,
+) {
+  return getJson(
+    withQuery(eventPath(id), occurrenceStart ? { occurrenceStart } : {}),
+    parseEvent,
+    signal,
+  );
 }
 
 export function createEvent(calendarId: string, input: EventInput) {
@@ -226,8 +325,13 @@ export function createEvent(calendarId: string, input: EventInput) {
   });
 }
 
-export function updateEvent(id: string, input: EventInput, version: string) {
-  return requestJson('PUT', eventPath(id), {
+export function updateEvent(
+  id: string,
+  input: EventInput,
+  version: string,
+  target?: EditTarget,
+) {
+  return requestJson('PUT', withQuery(eventPath(id), targetQuery(target)), {
     body: { ...input, version },
     parse: parseEvent,
   });
@@ -237,18 +341,21 @@ export function rescheduleEvent(
   id: string,
   schedule: ScheduleInput,
   version: string,
+  target?: EditTarget,
 ) {
-  return requestJson('POST', `${eventPath(id)}/reschedule`, {
-    body: { ...schedule, version },
-    parse: parseEvent,
-  });
+  return requestJson(
+    'POST',
+    withQuery(`${eventPath(id)}/reschedule`, targetQuery(target)),
+    { body: { ...schedule, version }, parse: parseEvent },
+  );
 }
 
-export function deleteEvent(id: string, version: string) {
-  const query = new URLSearchParams({ version });
-  return requestJson('DELETE', `${eventPath(id)}?${query}`, {
-    parse: () => undefined,
-  });
+export function deleteEvent(id: string, version: string, target?: EditTarget) {
+  return requestJson(
+    'DELETE',
+    withQuery(eventPath(id), { version, ...targetQuery(target) }),
+    { parse: () => undefined },
+  );
 }
 
 const versionOf = (body: unknown) => asString(asRecord(body).version);

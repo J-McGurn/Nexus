@@ -10,6 +10,19 @@ namespace Nexus.Api.Calendars;
 
 public sealed record UpdateCalendarRequest(bool? IsVisible, string? ColourKey, int? SortOrder, string? Version);
 
+/// <summary>
+/// A repeat rule. <c>frequency</c> is daily, weekly, monthly or yearly; <c>weekdays</c> are two-letter names from mo
+/// to su; <c>monthlyMode</c> is dayOfMonth, nthWeekday or lastWeekday; <c>ends</c> is never, onDate or after.
+/// </summary>
+public sealed record RecurrenceRequest(
+    string? Frequency,
+    int? Interval,
+    IReadOnlyList<string>? Weekdays,
+    string? MonthlyMode,
+    string? Ends,
+    string? Until,
+    int? Count);
+
 public sealed record CreateEventRequest(
     string? CalendarId,
     string? Title,
@@ -20,7 +33,8 @@ public sealed record CreateEventRequest(
     string? EndDate,
     string? StartLocal,
     string? EndLocal,
-    string? TimeZoneId);
+    string? TimeZoneId,
+    RecurrenceRequest? Recurrence = null);
 
 public sealed record UpdateEventRequest(
     string? Title,
@@ -32,7 +46,8 @@ public sealed record UpdateEventRequest(
     string? StartLocal,
     string? EndLocal,
     string? TimeZoneId,
-    string? Version);
+    string? Version,
+    RecurrenceRequest? Recurrence = null);
 
 public sealed record RescheduleEventRequest(
     string? StartDate, string? EndDate, string? StartLocal, string? EndLocal, string? TimeZoneId, string? Version);
@@ -45,6 +60,34 @@ public sealed record CalendarResponse(
 }
 
 public sealed record CalendarListResponse(IReadOnlyList<CalendarResponse> Calendars);
+
+/// <summary>The rule of a series. A number of occurrences has been turned into the date it ends on.</summary>
+public sealed record RecurrenceResponse(
+    string Frequency, int Interval, IReadOnlyList<string> Weekdays, string? MonthlyMode, DateOnly? Until)
+{
+    public static RecurrenceResponse From(RecurrenceRule rule) =>
+        new(
+            EnumNames<RecurrenceFrequency>.Name(rule.Frequency),
+            rule.Interval,
+            [.. rule.Weekdays.Select(WeekdayNames.Of)],
+            rule.Monthly is { } monthly ? EnumNames<MonthlyMode>.Name(monthly) : null,
+            rule.Until);
+}
+
+internal static class WeekdayNames
+{
+    // In the order of DayOfWeek, which starts on Sunday.
+    private static readonly string[] Names = ["su", "mo", "tu", "we", "th", "fr", "sa"];
+
+    public static string Of(DayOfWeek day) => Names[(int)day];
+
+    public static bool TryParse(string name, out DayOfWeek day)
+    {
+        var index = Array.IndexOf(Names, name);
+        day = (DayOfWeek)Math.Max(index, 0);
+        return index >= 0;
+    }
+}
 
 /// <param name="Warnings">
 /// <c>nonexistent_local_time</c> when a time did not exist on a day the clocks go forward and was moved on.
@@ -67,7 +110,12 @@ public sealed record EventResponse(
     DateTimeOffset CreatedUtc,
     DateTimeOffset UpdatedUtc,
     string Version,
-    IReadOnlyList<string> Warnings)
+    IReadOnlyList<string> Warnings,
+    bool IsRecurring,
+    bool IsException,
+    string? OccurrenceStart,
+    RecurrenceResponse? Recurrence,
+    int ExceptionCount)
 {
     public const string NonexistentLocalTimeWarning = "nonexistent_local_time";
 
@@ -92,7 +140,12 @@ public sealed record EventResponse(
             model.CreatedUtc,
             model.UpdatedUtc,
             model.Version,
-            model.Adjustments.Contains(LocalTimeAdjustment.Skipped) ? [NonexistentLocalTimeWarning] : []);
+            model.Adjustments.Contains(LocalTimeAdjustment.Skipped) ? [NonexistentLocalTimeWarning] : [],
+            model.Rule is not null,
+            model.IsException,
+            model.OccurrenceStart?.ToString(LocalTimeFormat, CultureInfo.InvariantCulture),
+            model.Rule is { } rule ? RecurrenceResponse.From(rule) : null,
+            model.ExceptionCount);
 }
 
 /// <summary>One thing on the calendar. <c>id</c> is the identifier of the event, task or project that <c>kind</c> names.</summary>
@@ -112,7 +165,10 @@ public sealed record CalendarItemResponse(
     string? Status,
     bool Completed,
     bool Overdue,
-    bool Archived)
+    bool Archived,
+    bool IsRecurring,
+    bool IsException,
+    string? OccurrenceStart)
 {
     public static CalendarItemResponse From(CalendarItem item) =>
         new(
@@ -131,7 +187,10 @@ public sealed record CalendarItemResponse(
             item.TaskStatus is { } status ? EnumNames<TaskItemStatus>.Name(status) : null,
             item.Completed,
             item.Overdue,
-            item.Archived);
+            item.Archived,
+            item.IsRecurring,
+            item.IsException,
+            item.OccurrenceStart?.ToString(EventResponse.LocalTimeFormat, CultureInfo.InvariantCulture));
 }
 
 public sealed record CalendarItemsResponse(IReadOnlyList<CalendarItemResponse> Items, bool Truncated)

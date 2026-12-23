@@ -21,6 +21,7 @@ import {
   type CalendarEvent,
   type EventInput,
   type NexusCalendar,
+  type Scope,
 } from './api';
 import {
   addDays,
@@ -40,6 +41,10 @@ import {
   type EditorTarget,
   type EventValues,
 } from './editorValues';
+import { RecurrenceFieldset } from './RecurrenceFieldset';
+import { inputOf, movedStart, recurrenceProblems } from './recurrenceValues';
+import { resetWarning } from './scope';
+import { ScopeDialog } from './ScopeDialog';
 
 interface EditorProps {
   target: EditorTarget | null;
@@ -64,6 +69,11 @@ const fieldOrder = [
   'endDate',
   'endTime',
   'timeZoneId',
+  'recurrence.interval',
+  'recurrence.weekdays',
+  'recurrence.monthlyMode',
+  'recurrence.until',
+  'recurrence.count',
   'location',
   'description',
 ] as const;
@@ -94,6 +104,18 @@ function Editor({
   const [failure, setFailure] = useState(noFailure);
   const [pending, setPending] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  // Saving a repeating event asks which occurrences, and may then ask about those changed on their own.
+  const [scoping, setScoping] = useState<EventInput | null>(null);
+  const [resetting, setResetting] = useState<{
+    input: EventInput;
+    scope: Scope;
+    warning: string;
+  } | null>(null);
+  const [ruleTouched, setRuleTouched] = useState(false);
+  // The occurrence being edited, which a reload of the latest version may describe anew.
+  const [series, setSeries] = useState(
+    target.mode === 'edit' && target.event.isRecurring ? target.event : null,
+  );
   const [choosingZone, setChoosingZone] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const dirty = JSON.stringify(values) !== JSON.stringify(initial);
@@ -107,7 +129,7 @@ function Editor({
   // back to the editor. Both are handled here: a browser may close two dialogs at one key press when the second was
   // not opened by a click.
   const onEscape = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key === 'Escape' && dirty) {
+    if (event.key === 'Escape' && dirty && !scoping && !resetting) {
       event.preventDefault();
       setDiscarding(!discarding);
     }
@@ -131,7 +153,14 @@ function Editor({
   // Moving the start keeps the length of the event.
   function setStart(name: 'startDate' | 'startTime', value: string) {
     setValues((previous) => {
-      const next = { ...previous, [name]: value };
+      const next = {
+        ...previous,
+        [name]: value,
+        recurrence:
+          name === 'startDate'
+            ? movedStart(previous.recurrence, previous.startDate, value)
+            : previous.recurrence,
+      };
       const startTime = parseTime(previous.startTime);
       const endTime = parseTime(previous.endTime);
       const nextTime = parseTime(next.startTime);
@@ -209,6 +238,10 @@ function Editor({
     if (values.description.trim().length > 4000) {
       fields.description = 'The description must be at most 4000 characters.';
     }
+    Object.assign(
+      fields,
+      recurrenceProblems(values.recurrence, values.startDate, series === null),
+    );
     return fields;
   }
 
@@ -252,12 +285,48 @@ function Editor({
             endLocal: localDateTime(values.endDate, parseTime(values.endTime)!),
             timeZoneId: values.timeZoneId,
           }),
+      recurrence: inputOf(values.recurrence),
     };
+    if (series) {
+      setPending(false);
+      setScoping(input);
+      return;
+    }
+    await save(input);
+  }
+
+  function chooseScope(input: EventInput, scope: Scope) {
+    setScoping(null);
+    const warning = resetWarning(scope, series!.exceptionCount, {
+      time:
+        values.allDay !== initial.allDay ||
+        (!values.allDay &&
+          (values.startTime !== initial.startTime ||
+            values.timeZoneId !== initial.timeZoneId)),
+      dates: ruleTouched || values.startDate !== initial.startDate,
+    });
+    if (warning) setResetting({ input, scope, warning });
+    else void save(input, scope);
+  }
+
+  async function save(input: EventInput, scope?: Scope) {
+    setResetting(null);
+    setPending(true);
     try {
       const saved =
         target.mode === 'create'
           ? await createEvent(values.calendarId, input)
-          : await updateEvent(target.event.id, input, version);
+          : await updateEvent(
+              target.event.id,
+              // One occurrence has no rule of its own.
+              scope === 'occurrence'
+                ? { ...input, recurrence: undefined }
+                : input,
+              version,
+              scope && series
+                ? { scope, occurrenceStart: series.occurrenceStart! }
+                : undefined,
+            );
       onSaved(saved, target.mode === 'create');
     } catch (error) {
       setPending(false);
@@ -280,11 +349,13 @@ function Editor({
     if (target.mode !== 'edit') return;
     setPending(true);
     try {
-      const latest = await getEvent(target.event.id);
+      const latest = await getEvent(target.event.id, series?.occurrenceStart);
       const next = valuesOfEvent(latest, values.timeZoneId);
       setInitial(next);
       setValues(next);
       setVersion(latest.version);
+      setSeries(latest.isRecurring ? latest : null);
+      setRuleTouched(false);
       setFailure(noFailure);
     } catch (error) {
       setFailure(toFormFailure(error, []));
@@ -432,6 +503,15 @@ function Editor({
               {note}
             </p>
           ))}
+          <RecurrenceFieldset
+            values={values.recurrence}
+            start={values.startDate}
+            errors={failure.fields}
+            onChange={(recurrence) => {
+              setRuleTouched(true);
+              set('recurrence', recurrence);
+            }}
+          />
           <TextField
             name="location"
             label="Location"
@@ -460,6 +540,25 @@ function Editor({
           </div>
         </form>
       </Dialog>
+      <ScopeDialog
+        open={scoping !== null}
+        action="change"
+        title={initial.title}
+        allowOccurrence={!ruleTouched}
+        onChoose={(scope) => chooseScope(scoping!, scope)}
+        onCancel={() => setScoping(null)}
+      />
+      <ConfirmDialog
+        open={resetting !== null}
+        title="Reset changed occurrences?"
+        confirmLabel="Save and reset"
+        pendingLabel="Saving…"
+        pending={false}
+        onConfirm={() => void save(resetting!.input, resetting!.scope)}
+        onCancel={() => setResetting(null)}
+      >
+        <p>{resetting?.warning}</p>
+      </ConfirmDialog>
       <ConfirmDialog
         open={discarding}
         title="Discard changes?"

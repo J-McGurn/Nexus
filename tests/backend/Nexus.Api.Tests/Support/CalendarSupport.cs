@@ -24,7 +24,14 @@ internal sealed record EventDto(
     DateTimeOffset CreatedUtc,
     DateTimeOffset UpdatedUtc,
     string Version,
-    List<string> Warnings);
+    List<string> Warnings,
+    bool IsRecurring,
+    bool IsException,
+    string? OccurrenceStart,
+    RecurrenceDto? Recurrence,
+    int ExceptionCount);
+
+internal sealed record RecurrenceDto(string Frequency, int Interval, List<string> Weekdays, string? MonthlyMode, DateOnly? Until);
 
 internal sealed record ItemDto(
     string Kind,
@@ -42,7 +49,10 @@ internal sealed record ItemDto(
     string? Status,
     bool Completed,
     bool Overdue,
-    bool Archived);
+    bool Archived,
+    bool IsRecurring,
+    bool IsException,
+    string? OccurrenceStart);
 
 internal sealed record ItemsDto(List<ItemDto> Items, bool Truncated);
 

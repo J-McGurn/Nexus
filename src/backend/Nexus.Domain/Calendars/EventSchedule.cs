@@ -51,8 +51,16 @@ public sealed record EventSchedule
     /// judged by the instants, so that a change of clocks is taken into account.
     /// </summary>
     /// <param name="adjustments">How the two times had to be read on a day when the clocks change.</param>
+    /// <param name="keepWallClock">
+    /// Keeps the times as they were given, also one the clocks skip. A series is stored this way, so that the day it
+    /// happens to start on does not change the time of all the others.
+    /// </param>
     public static EventSchedule? Timed(
-        DateTime startLocal, DateTime endLocal, TimeZoneInfo zone, out IReadOnlySet<LocalTimeAdjustment> adjustments)
+        DateTime startLocal,
+        DateTime endLocal,
+        TimeZoneInfo zone,
+        out IReadOnlySet<LocalTimeAdjustment> adjustments,
+        bool keepWallClock = false)
     {
         if (!IsInRange(DateOnly.FromDateTime(startLocal)) || !IsInRange(DateOnly.FromDateTime(endLocal)))
         {
@@ -69,12 +77,47 @@ public sealed record EventSchedule
             ? null
             : new EventSchedule
             {
-                StartLocal = start.Local,
-                EndLocal = end.Local,
+                StartLocal = keepWallClock ? DateTime.SpecifyKind(startLocal, DateTimeKind.Unspecified) : start.Local,
+                EndLocal = keepWallClock ? DateTime.SpecifyKind(endLocal, DateTimeKind.Unspecified) : end.Local,
                 TimeZoneId = zone.Id,
                 StartUtc = start.Utc,
                 EndUtc = end.Utc,
             };
+    }
+
+    /// <summary>The day the event starts on: of an all-day event its first day, and otherwise in its own zone.</summary>
+    public DateOnly FirstDay => IsAllDay ? StartDate!.Value : DateOnly.FromDateTime(StartLocal!.Value);
+
+    /// <summary>
+    /// The key of the occurrence of this series that falls on <paramref name="day"/>: its date and time in the series'
+    /// zone, as the rule gives it. It does not move when the clocks do.
+    /// </summary>
+    public DateTime OccurrenceKey(DateOnly day) =>
+        day.ToDateTime(IsAllDay ? TimeOnly.MinValue : TimeOnly.FromDateTime(StartLocal!.Value));
+
+    /// <summary>
+    /// The occurrence of this series on a day: the same number of days, or the same wall-clock start in the series'
+    /// zone and the same length of time, as RFC 5545 has it.
+    /// </summary>
+    public EventSchedule On(DateOnly day)
+    {
+        if (IsAllDay)
+        {
+            var days = EndDate!.Value.DayNumber - StartDate!.Value.DayNumber;
+            return new EventSchedule { IsAllDay = true, StartDate = day, EndDate = day.AddDays(days) };
+        }
+
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(TimeZoneId!);
+        var start = ZonedTime.Resolve(OccurrenceKey(day), zone);
+        var end = start.Utc + (EndUtc!.Value - StartUtc!.Value);
+        return new EventSchedule
+        {
+            StartLocal = start.Local,
+            EndLocal = DateTime.SpecifyKind(TimeZoneInfo.ConvertTime(end, zone).DateTime, DateTimeKind.Unspecified),
+            TimeZoneId = TimeZoneId,
+            StartUtc = start.Utc,
+            EndUtc = end,
+        };
     }
 
     /// <summary>The schedule as it was stored. The values are trusted: the database checks their shape.</summary>

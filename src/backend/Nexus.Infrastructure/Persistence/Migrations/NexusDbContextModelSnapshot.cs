@@ -188,7 +188,24 @@ namespace Nexus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
+                    b.Property<DateTime?>("OriginalStartLocal")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("OriginalStartTimeZoneId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RecurrenceRule")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset?>("RecurrenceUntilUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RecurringEventId")
                         .HasColumnType("uuid");
 
                     b.Property<DateOnly?>("StartDate")
@@ -199,6 +216,13 @@ namespace Nexus.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset?>("StartUtc")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("Confirmed");
 
                     b.Property<string>("TimeZoneId")
                         .HasMaxLength(64)
@@ -220,7 +244,21 @@ namespace Nexus.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasAlternateKey("OwnerId", "CalendarId", "Id")
+                        .HasName("AK_CalendarEvents_OwnerId_CalendarId_Id");
+
+                    b.HasIndex("OwnerId", "RecurrenceUntilUtc")
+                        .HasFilter("\"RecurrenceRule\" IS NOT NULL");
+
+                    b.HasIndex("OwnerId", "CalendarId", "RecurringEventId");
+
                     b.HasIndex("OwnerId", "StartDate", "EndDate");
+
+                    b.HasIndex("RecurringEventId", "OriginalStartLocal", "OriginalStartTimeZoneId")
+                        .IsUnique()
+                        .HasFilter("\"RecurringEventId\" IS NOT NULL");
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("RecurringEventId", "OriginalStartLocal", "OriginalStartTimeZoneId"), false);
 
                     b.HasIndex("OwnerId", "CalendarId", "StartUtc", "EndUtc");
 
@@ -229,6 +267,10 @@ namespace Nexus.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_CalendarEvents_Origin", "\"Origin\" IN ('Nexus', 'Google')");
 
                             t.HasCheckConstraint("CK_CalendarEvents_Schedule", "(\"IsAllDay\" AND \"StartDate\" IS NOT NULL AND \"EndDate\" IS NOT NULL AND \"EndDate\" > \"StartDate\" AND \"StartLocal\" IS NULL AND \"EndLocal\" IS NULL AND \"TimeZoneId\" IS NULL AND \"StartUtc\" IS NULL AND \"EndUtc\" IS NULL) OR (NOT \"IsAllDay\" AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL AND \"StartLocal\" IS NOT NULL AND \"EndLocal\" IS NOT NULL AND \"TimeZoneId\" IS NOT NULL AND \"StartUtc\" IS NOT NULL AND \"EndUtc\" IS NOT NULL AND \"EndUtc\" > \"StartUtc\")");
+
+                            t.HasCheckConstraint("CK_CalendarEvents_Series", "(\"RecurringEventId\" IS NULL) = (\"OriginalStartLocal\" IS NULL) AND (\"RecurrenceRule\" IS NULL OR \"RecurringEventId\" IS NULL) AND (\"RecurrenceUntilUtc\" IS NULL OR \"RecurrenceRule\" IS NOT NULL) AND (\"OriginalStartTimeZoneId\" IS NULL OR \"RecurringEventId\" IS NOT NULL) AND (\"Status\" = 'Confirmed' OR \"RecurringEventId\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_CalendarEvents_Status", "\"Status\" IN ('Confirmed', 'Cancelled')");
 
                             t.HasCheckConstraint("CK_CalendarEvents_Title_NotBlank", "char_length(btrim(\"Title\")) > 0");
                         });
@@ -934,6 +976,12 @@ namespace Nexus.Infrastructure.Persistence.Migrations
                         .HasPrincipalKey("OwnerId", "Id")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("Nexus.Domain.Calendars.CalendarEvent", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId", "CalendarId", "RecurringEventId")
+                        .HasPrincipalKey("OwnerId", "CalendarId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("Nexus.Domain.Calendars.NexusCalendar", b =>

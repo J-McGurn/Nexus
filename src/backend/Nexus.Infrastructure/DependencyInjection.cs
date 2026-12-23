@@ -48,6 +48,7 @@ public static class DependencyInjection
         services.AddScoped<INoteFolderService, NoteFolderService>();
         services.AddScoped<INoteService, NoteService>();
         services.AddScoped<INoteAttachmentService, NoteAttachmentService>();
+        services.AddSingleton<IRecurrenceExpander, IcalRecurrenceExpander>();
         services.AddScoped<ICalendarService, CalendarService>();
 
         services.AddHealthChecks()

@@ -1,5 +1,10 @@
 import type { CalendarEvent } from './api';
 import { addDays, dayMinutes, timeText } from './dates';
+import {
+  noRepeat,
+  valuesOfRecurrence,
+  type RecurrenceValues,
+} from './recurrenceValues';
 
 /** What the event editor's fields hold. */
 export interface EventValues {
@@ -14,6 +19,7 @@ export interface EventValues {
   timeZoneId: string;
   location: string;
   description: string;
+  recurrence: RecurrenceValues;
 }
 
 /** What the editor was opened for. */
@@ -31,6 +37,10 @@ export function valuesOfEvent(
     allDay: event.allDay,
     location: event.location ?? '',
     description: event.description ?? '',
+    recurrence: valuesOfRecurrence(
+      event.recurrence,
+      event.allDay ? event.startDate! : event.startLocal!.slice(0, 10),
+    ),
   };
   return event.allDay
     ? {
@@ -71,5 +81,6 @@ export function newValues(
     timeZoneId: zone,
     location: '',
     description: '',
+    recurrence: noRepeat(date),
   };
 }

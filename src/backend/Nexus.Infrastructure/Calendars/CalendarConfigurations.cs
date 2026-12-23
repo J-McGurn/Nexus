@@ -55,6 +55,17 @@ internal sealed class CalendarEventConfiguration : IEntityTypeConfiguration<Cale
                 + "OR (NOT \"IsAllDay\" AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL "
                 + "AND \"StartLocal\" IS NOT NULL AND \"EndLocal\" IS NOT NULL AND \"TimeZoneId\" IS NOT NULL "
                 + "AND \"StartUtc\" IS NOT NULL AND \"EndUtc\" IS NOT NULL AND \"EndUtc\" > \"StartUtc\")");
+
+            table.HasCheckConstraint("CK_CalendarEvents_Status", "\"Status\" IN ('Confirmed', 'Cancelled')");
+
+            // A row is a single event, a series, or one occurrence of a series, and only an occurrence can be cancelled.
+            table.HasCheckConstraint(
+                "CK_CalendarEvents_Series",
+                "(\"RecurringEventId\" IS NULL) = (\"OriginalStartLocal\" IS NULL) "
+                + "AND (\"RecurrenceRule\" IS NULL OR \"RecurringEventId\" IS NULL) "
+                + "AND (\"RecurrenceUntilUtc\" IS NULL OR \"RecurrenceRule\" IS NOT NULL) "
+                + "AND (\"OriginalStartTimeZoneId\" IS NULL OR \"RecurringEventId\" IS NOT NULL) "
+                + "AND (\"Status\" = 'Confirmed' OR \"RecurringEventId\" IS NOT NULL)");
         });
 
         builder.HasKey(e => e.Id);
@@ -77,5 +88,27 @@ internal sealed class CalendarEventConfiguration : IEntityTypeConfiguration<Cale
 
         builder.HasIndex(e => new { e.OwnerId, e.CalendarId, e.StartUtc, e.EndUtc });
         builder.HasIndex(e => new { e.OwnerId, e.StartDate, e.EndDate });
+
+        builder.Property(e => e.Status)
+            .HasConversion<string>().HasMaxLength(16).HasDefaultValue(EventStatus.Confirmed).IsRequired();
+        builder.Property(e => e.RecurrenceRule).HasMaxLength(RecurrenceRule.TextMaxLength);
+        builder.Property(e => e.OriginalStartLocal).HasColumnType(LocalTime);
+        builder.Property(e => e.OriginalStartTimeZoneId).HasMaxLength(TimeZones.IdentifierMaxLength);
+
+        // An occurrence names its series with the owner and the calendar, so the database refuses a row that hangs
+        // from another user's series, or from one in another calendar. Removing a series removes its rows.
+        builder.HasAlternateKey(e => new { e.OwnerId, e.CalendarId, e.Id })
+            .HasName("AK_CalendarEvents_OwnerId_CalendarId_Id");
+        builder.HasOne<CalendarEvent>().WithMany()
+            .HasForeignKey(e => new { e.OwnerId, e.CalendarId, e.RecurringEventId })
+            .HasPrincipalKey(e => new { e.OwnerId, e.CalendarId, e.Id })
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // One row for each occurrence. The zone is null for an all-day series, and two nulls count as the same.
+        builder.HasIndex(e => new { e.RecurringEventId, e.OriginalStartLocal, e.OriginalStartTimeZoneId })
+            .IsUnique()
+            .AreNullsDistinct(false)
+            .HasFilter("\"RecurringEventId\" IS NOT NULL");
+        builder.HasIndex(e => new { e.OwnerId, e.RecurrenceUntilUtc }).HasFilter("\"RecurrenceRule\" IS NOT NULL");
     }
 }

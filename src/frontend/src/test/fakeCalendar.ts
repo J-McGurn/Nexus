@@ -1,4 +1,11 @@
-import { parseTime, zonedInstant } from '../features/calendar/dates';
+import type { Recurrence, RecurrenceInput } from '../features/calendar/api';
+import {
+  dateMaximum,
+  daysBetween,
+  parseTime,
+  zonedInstant,
+} from '../features/calendar/dates';
+import { occurrenceDays } from '../features/calendar/recurrence';
 import type { FakeModules } from './fakeModules';
 import { jsonResponse } from './responses';
 
@@ -28,7 +35,17 @@ export interface FakeEvent {
   startLocal: string | null;
   endLocal: string | null;
   timeZoneId: string | null;
+  /** The rule of a series. */
+  recurrence: Recurrence | null;
   version: string;
+}
+
+/** An occurrence of a series that was changed or deleted on its own. */
+export interface FakeException {
+  eventId: string;
+  key: string;
+  cancelled: boolean;
+  values: Partial<FakeEvent>;
 }
 
 function problem(status: number, title: string, extra: object = {}): Response {
@@ -66,6 +83,7 @@ function instant(local: string, zone: string): string {
 export class FakeCalendar {
   calendars: FakeCalendarRecord[] = [];
   events: FakeEvent[] = [];
+  exceptions: FakeException[] = [];
   private sequence = 0;
   private readonly modules: FakeModules;
 
@@ -126,6 +144,7 @@ export class FakeCalendar {
       startLocal: null,
       endLocal: null,
       timeZoneId: values.startLocal ? 'Europe/London' : null,
+      recurrence: null,
       version: this.nextVersion(),
       ...values,
     };
@@ -135,6 +154,7 @@ export class FakeCalendar {
 
   /** As if the event had been saved somewhere else. */
   touch(event: FakeEvent) {
+    this.settle(event);
     event.version = this.nextVersion();
   }
 
@@ -175,30 +195,216 @@ export class FakeCalendar {
         ...this.values(body),
         calendarId: String(body.calendarId),
         title: String(body.title).trim(),
+        recurrence: this.rule(body.recurrence as RecurrenceInput | undefined),
       });
-      return jsonResponse(this.eventResponse(event), { status: 201 });
+      this.settle(event);
+      return jsonResponse(
+        this.eventResponse(
+          event,
+          event,
+          event.recurrence ? this.keyOf(event, this.first(event)) : null,
+        ),
+        { status: 201 },
+      );
     }
 
     const event = this.events.find(
       (candidate) => candidate.id === id && candidate.ownerId === owner,
     );
     if (!event) return notFound();
-    if (method === 'GET') return jsonResponse(this.eventResponse(event));
+    const scope = url.searchParams.get('scope');
+    const key = url.searchParams.get('occurrenceStart');
+    const exception = this.exceptions.find(
+      (candidate) => candidate.eventId === id && candidate.key === key,
+    );
+    const shown =
+      event.recurrence && key
+        ? { ...this.on(event, key.slice(0, 10)), ...exception?.values }
+        : event;
+    if (exception?.cancelled) return notFound();
+    if (method === 'GET') {
+      return jsonResponse(this.eventResponse(shown, event, key));
+    }
     if (method === 'DELETE') {
       if (url.searchParams.get('version') !== event.version) return conflict();
-      this.events = this.events.filter((other) => other !== event);
+      this.remove(event, scope, key);
       return new Response(null, { status: 204 });
     }
     if (body.version !== event.version) return conflict();
-    if (action === 'reschedule') {
-      Object.assign(event, this.schedule(body, event.allDay));
+    const move = action === 'reschedule';
+    const changes = move
+      ? this.schedule(body, shown.allDay)
+      : {
+          ...this.values(body),
+          title: String(body.title).trim(),
+        };
+    const rule = move
+      ? event.recurrence
+      : this.rule(body.recurrence as RecurrenceInput | undefined);
+    const answer = this.change(event, shown, changes, rule, scope, key);
+    return jsonResponse(
+      this.eventResponse(answer.shown, answer.event, answer.key),
+    );
+  }
+
+  private change(
+    event: FakeEvent,
+    shown: FakeEvent,
+    changes: Partial<FakeEvent>,
+    rule: Recurrence | null,
+    scope: string | null,
+    key: string | null,
+  ): { event: FakeEvent; shown: FakeEvent; key: string | null } {
+    if (!event.recurrence || !key) {
+      Object.assign(event, changes, { recurrence: rule });
+      this.touch(event);
+      return {
+        event,
+        shown: event,
+        key: event.recurrence ? this.keyOf(event, this.first(event)) : null,
+      };
+    }
+    if (scope === 'occurrence') {
+      const found = this.exceptions.find(
+        (candidate) => candidate.eventId === event.id && candidate.key === key,
+      );
+      const values = { ...found?.values, ...changes };
+      if (found) found.values = values;
+      else {
+        this.exceptions.push({
+          eventId: event.id,
+          key,
+          cancelled: false,
+          values,
+        });
+      }
+      this.touch(event);
+      return { event, shown: { ...shown, ...values }, key };
+    }
+
+    const day = key.slice(0, 10);
+    const whole = scope === 'series' || day === this.first(event);
+    const moved = daysBetween(
+      this.first(shown),
+      this.first({ ...shown, ...changes }),
+    );
+    const startOn = whole ? addDays(this.first(event), moved) : null;
+    const next = {
+      ...changes,
+      ...(changes.startLocal && startOn
+        ? {
+            startLocal: `${startOn}${changes.startLocal.slice(10)}`,
+            endLocal: `${startOn}${changes.endLocal!.slice(10)}`,
+          }
+        : {}),
+      ...(changes.startDate && startOn
+        ? {
+            startDate: startOn,
+            endDate: addDays(
+              startOn,
+              daysBetween(changes.startDate, changes.endDate!),
+            ),
+          }
+        : {}),
+    };
+    let holder = event;
+    if (whole) {
+      Object.assign(event, next, { recurrence: rule });
+      this.exceptions = this.exceptions.filter(
+        (candidate) => candidate.eventId !== event.id,
+      );
     } else {
-      Object.assign(event, this.values(body), {
-        title: String(body.title).trim(),
-      });
+      holder = {
+        ...event,
+        ...next,
+        id: this.nextId(),
+        recurrence: rule,
+      };
+      this.events.push(holder);
+      this.end(event, day);
     }
     this.touch(event);
-    return jsonResponse(this.eventResponse(event));
+    if (holder !== event) this.touch(holder);
+    const newKey = holder.recurrence
+      ? this.keyOf(holder, this.first({ ...shown, ...changes }))
+      : null;
+    return { event: holder, shown: { ...holder, ...changes }, key: newKey };
+  }
+
+  private remove(event: FakeEvent, scope: string | null, key: string | null) {
+    const day = key?.slice(0, 10);
+    if (scope === 'occurrence' && key) {
+      this.exceptions.push({
+        eventId: event.id,
+        key,
+        cancelled: true,
+        values: {},
+      });
+      this.touch(event);
+    } else if (scope === 'following' && day && day !== this.first(event)) {
+      this.end(event, day);
+      this.touch(event);
+    } else {
+      this.events = this.events.filter((other) => other !== event);
+    }
+  }
+
+  /** Ends a series the day before one of its occurrences. */
+  private end(event: FakeEvent, day: string) {
+    event.recurrence = { ...event.recurrence!, until: addDays(day, -1) };
+    this.exceptions = this.exceptions.filter(
+      (candidate) =>
+        candidate.eventId !== event.id || candidate.key.slice(0, 10) < day,
+    );
+  }
+
+  private first(event: FakeEvent): string {
+    return (event.startDate ?? event.startLocal!).slice(0, 10);
+  }
+
+  private keyOf(event: FakeEvent, day: string): string {
+    return `${day}T${event.startLocal?.slice(11) ?? '00:00'}`;
+  }
+
+  /** The occurrence of a series on a day. */
+  private on(event: FakeEvent, day: string): FakeEvent {
+    const shift = daysBetween(this.first(event), day);
+    const move = (value: string | null) =>
+      value === null
+        ? null
+        : `${addDays(value.slice(0, 10), shift)}${value.slice(10)}`;
+    return {
+      ...event,
+      startDate: move(event.startDate),
+      endDate: move(event.endDate),
+      startLocal: move(event.startLocal),
+      endLocal: move(event.endLocal),
+    };
+  }
+
+  /** A rule as it is stored: a number of times becomes the date of the last. */
+  private rule(input: RecurrenceInput | undefined): Recurrence | null {
+    if (!input) return null;
+    const { ends, count, ...rule } = input;
+    return {
+      ...rule,
+      until: ends === 'onDate' ? rule.until : null,
+      ...(ends === 'after' ? { count } : {}),
+    } as Recurrence;
+  }
+
+  /** As the server does on saving: a count is replaced by the last date it gives. */
+  private settle(event: FakeEvent) {
+    const rule = event.recurrence as (Recurrence & { count?: number }) | null;
+    if (!rule?.count) return;
+    const { count, ...rest } = rule;
+    const days = occurrenceDays(
+      { ...rest, until: null },
+      this.first(event),
+      dateMaximum,
+      count,
+    );
+    event.recurrence = { ...rest, until: days[days.length - 1]! };
   }
 
   private values(body: Record<string, unknown>) {
@@ -236,20 +442,62 @@ export class FakeCalendar {
     return rest;
   }
 
-  private eventResponse(event: FakeEvent) {
-    const { ownerId, ...rest } = event;
+  private eventResponse(
+    shown: FakeEvent,
+    series: FakeEvent = shown,
+    key: string | null = null,
+  ) {
+    const { ownerId, ...rest } = shown;
     void ownerId;
+    const own = this.exceptions.filter(
+      (exception) => exception.eventId === series.id,
+    );
     return {
       ...rest,
-      startUtc: event.allDay
+      id: series.id,
+      version: series.version,
+      startUtc: shown.allDay
         ? null
-        : instant(event.startLocal!, event.timeZoneId!),
-      endUtc: event.allDay ? null : instant(event.endLocal!, event.timeZoneId!),
+        : instant(shown.startLocal!, shown.timeZoneId!),
+      endUtc: shown.allDay ? null : instant(shown.endLocal!, shown.timeZoneId!),
       origin: 'nexus',
       createdUtc: '2026-12-01T00:00:00Z',
       updatedUtc: '2026-12-01T00:00:00Z',
       warnings: [],
+      recurrence: series.recurrence,
+      isRecurring: series.recurrence !== null,
+      occurrenceStart: series.recurrence ? key : null,
+      isException: own.some((exception) => exception.key === key),
+      exceptionCount: own.length,
     };
+  }
+
+  /** Every event and occurrence of an account that could be in a range that ends on a day. */
+  private occurrences(owner: string, lastDay: string) {
+    return this.events
+      .filter((event) => event.ownerId === owner)
+      .flatMap((event) => {
+        if (!event.recurrence) return [this.eventResponse(event)];
+        return occurrenceDays(
+          event.recurrence,
+          this.first(event),
+          lastDay,
+        ).flatMap((day) => {
+          const key = this.keyOf(event, day);
+          const exception = this.exceptions.find(
+            (candidate) =>
+              candidate.eventId === event.id && candidate.key === key,
+          );
+          if (exception?.cancelled) return [];
+          return [
+            this.eventResponse(
+              { ...this.on(event, day), ...exception?.values },
+              event,
+              key,
+            ),
+          ];
+        });
+      });
   }
 
   private items(owner: string, url: URL, zone: string): Response {
@@ -279,11 +527,12 @@ export class FakeCalendar {
       completed: false,
       overdue: false,
       archived: false,
+      isRecurring: false,
+      isException: false,
+      occurrenceStart: null as string | null,
     };
 
-    const events = this.events
-      .filter((event) => event.ownerId === owner)
-      .map((event) => this.eventResponse(event))
+    const events = this.occurrences(owner, addDays(toDay, 1))
       .filter((event) =>
         event.allDay
           ? event.startDate! < toDay && event.endDate! > fromDay
@@ -303,6 +552,9 @@ export class FakeCalendar {
         endUtc: event.endUtc,
         timeZoneId: event.timeZoneId,
         version: event.version,
+        isRecurring: event.isRecurring,
+        isException: event.isException,
+        occurrenceStart: event.occurrenceStart,
       }));
     const tasks = this.modules.tasks
       .filter(
