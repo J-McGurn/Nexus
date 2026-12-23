@@ -922,7 +922,10 @@ public sealed class CalendarService(
     {
         var ownerId = currentUser.GetRequiredUserId();
         var rows = await ReadCalendarsAsync(ownerId, cancellationToken);
-        var missing = Enum.GetValues<CalendarKind>().Except(rows.Select(row => row.Calendar.Kind)).ToList();
+        var missing = Enum.GetValues<CalendarKind>()
+            .Except([CalendarKind.Google])
+            .Except(rows.Select(row => row.Calendar.Kind))
+            .ToList();
         if (missing.Count == 0)
         {
             return rows;

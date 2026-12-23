@@ -16,6 +16,8 @@ public sealed class CalendarEvent : IOwnedByUser
     public const int TitleMaxLength = 200;
     public const int DescriptionMaxLength = 4000;
     public const int LocationMaxLength = 300;
+    public const int ExternalIdMaxLength = 1024;
+    public const int ExternalLinkMaxLength = 2048;
 
     private CalendarEvent()
     {
@@ -71,6 +73,19 @@ public sealed class CalendarEvent : IOwnedByUser
 
     public string? OriginalStartTimeZoneId { get; private set; }
 
+    /// <summary>The provider's identifier of a mirrored event.</summary>
+    public string? ExternalEventId { get; private set; }
+
+    public string? ExternalEtag { get; private set; }
+
+    public DateTimeOffset? ExternalUpdatedUtc { get; private set; }
+
+    /// <summary>The provider's page for the event.</summary>
+    public string? ExternalWebLink { get; private set; }
+
+    /// <summary>The lines of a provider's repeat rule besides the <c>RRULE</c>: excluded and added dates.</summary>
+    public string? RecurrenceExtra { get; private set; }
+
     public EventSchedule Schedule =>
         EventSchedule.Stored(IsAllDay, StartDate, EndDate, StartLocal, EndLocal, TimeZoneId, StartUtc, EndUtc);
 
@@ -109,6 +124,72 @@ public sealed class CalendarEvent : IOwnedByUser
         };
         created.Set(schedule);
         return created;
+    }
+
+    /// <summary>A row that mirrors a provider's event. <see cref="Mirror"/> gives it its content.</summary>
+    public static CalendarEvent CreateMirror(Guid ownerId, Guid calendarId, string externalId, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(externalId);
+        return new CalendarEvent
+        {
+            Id = Guid.CreateVersion7(),
+            OwnerId = ownerId,
+            CalendarId = calendarId,
+            ExternalEventId = externalId,
+            Origin = EventOrigin.Google,
+            CreatedUtc = now,
+            UpdatedUtc = now,
+        };
+    }
+
+    /// <summary>
+    /// Takes what the provider holds. A series keeps the provider's rule as it is, also one that NEXUS would not
+    /// write.
+    /// </summary>
+    public void Mirror(
+        string title,
+        string? description,
+        string? location,
+        EventSchedule schedule,
+        string? rule,
+        string? ruleExtra,
+        DateTimeOffset? ruleUntilUtc,
+        string? etag,
+        DateTimeOffset? externalUpdatedUtc,
+        string? webLink,
+        DateTimeOffset now)
+    {
+        if (Origin != EventOrigin.Google)
+        {
+            throw new InvalidOperationException("Only a mirrored event takes a provider's content.");
+        }
+
+        Guard(title, description, location);
+        Title = title;
+        Description = description;
+        Location = location;
+        Set(schedule);
+        Status = EventStatus.Confirmed;
+        RecurrenceRule = rule;
+        RecurrenceExtra = ruleExtra;
+        RecurrenceUntilUtc = rule is null ? null : ruleUntilUtc;
+        ExternalEtag = etag;
+        ExternalUpdatedUtc = externalUpdatedUtc;
+        ExternalWebLink = webLink;
+        UpdatedUtc = now;
+    }
+
+    /// <summary>Makes a mirrored row the replacement of one occurrence of a mirrored series.</summary>
+    public void BelongTo(CalendarEvent series, DateTime originalStart)
+    {
+        if (series.RecurrenceRule is null || series.CalendarId != CalendarId)
+        {
+            throw new ArgumentException("An occurrence belongs to a series in its own calendar.", nameof(series));
+        }
+
+        RecurringEventId = series.Id;
+        OriginalStartLocal = DateTime.SpecifyKind(originalStart, DateTimeKind.Unspecified);
+        OriginalStartTimeZoneId = series.TimeZoneId;
     }
 
     /// <summary>Replaces the editable fields. The calendar of an event never changes. Returns whether anything did.</summary>

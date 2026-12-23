@@ -99,6 +99,41 @@ public sealed class CalendarMigrationTests
     }
 
     [Fact]
+    public async Task The_google_migration_keeps_nexus_calendars_usable_and_reverses_with_mirrored_data_in_place()
+    {
+        await ModuleMigrationTests.WithScratchDatabaseAsync(async (migrator, scalar) =>
+        {
+            await migrator.MigrateAsync("AddCalendarRecurrence", Ct);
+            await scalar(Seed);
+
+            await migrator.MigrateAsync(cancellationToken: Ct);
+
+            Assert.Equal(2L, await scalar("""SELECT count(*) FROM "Calendars" WHERE "IsSelected" AND "CanModify" """));
+
+            await scalar(
+                """
+                INSERT INTO "CalendarAccounts" ("Id", "OwnerId", "Provider", "AccountLabel", "Status", "GrantedScopes", "RefreshTokenCiphertext", "RefreshTokenNonce", "TokenKeyId", "ConnectedUtc", "NextSyncUtc")
+                VALUES ('00000000-0000-0000-0000-0000000000a9', '00000000-0000-0000-0000-000000000001', 'Google', 'calendar@example.test', 'Connected', '{}', '\x00', '\x00', 'k', now(), now());
+                INSERT INTO "Calendars" ("Id", "OwnerId", "Kind", "Name", "ColourKey", "IsVisible", "SortOrder", "CreatedUtc", "UpdatedUtc", "AccountId", "ExternalCalendarId", "IsSelected", "CanModify", "AccessRole")
+                VALUES ('00000000-0000-0000-0000-0000000000c9', '00000000-0000-0000-0000-000000000001', 'Google', 'Work', 'amber', true, 3, now(), now(), '00000000-0000-0000-0000-0000000000a9', 'work', true, false, 'reader')
+                """);
+            async Task<string> RefusedByAsync(string sql) =>
+                (await Assert.ThrowsAsync<PostgresException>(() => scalar(sql))).ConstraintName!;
+            // Another owner's account, and a change allowed on a calendar that can only be read.
+            Assert.Equal(
+                "FK_Calendars_CalendarAccounts_OwnerId_AccountId",
+                await RefusedByAsync("""UPDATE "Calendars" SET "OwnerId" = '00000000-0000-0000-0000-000000000002' WHERE "Kind" = 'Google' """));
+            Assert.Equal(
+                "CK_Calendars_CanModify",
+                await RefusedByAsync("""UPDATE "Calendars" SET "CanModify" = TRUE WHERE "Kind" = 'Google' """));
+
+            await migrator.MigrateAsync("AddCalendarRecurrence", Ct);
+            Assert.Equal(2L, await scalar("""SELECT count(*) FROM "Calendars" """));
+            await migrator.MigrateAsync(cancellationToken: Ct);
+        });
+    }
+
+    [Fact]
     public async Task The_calendar_migrations_are_additive_and_reverse_with_data_in_place()
     {
         await ModuleMigrationTests.WithScratchDatabaseAsync(async (migrator, scalar) =>

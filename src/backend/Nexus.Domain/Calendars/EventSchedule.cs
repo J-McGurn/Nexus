@@ -85,6 +85,28 @@ public sealed record EventSchedule
             };
     }
 
+    /// <summary>
+    /// A timed range between two instants, as a provider gives it, with wall-clock times in <paramref name="zone"/>.
+    /// Unlike an event made in NEXUS, it may have no length.
+    /// </summary>
+    public static EventSchedule Instants(DateTimeOffset start, DateTimeOffset end, TimeZoneInfo zone)
+    {
+        static DateTime Wall(DateTimeOffset instant, TimeZoneInfo zone) =>
+            DateTime.SpecifyKind(TimeZoneInfo.ConvertTime(instant, zone).DateTime, DateTimeKind.Unspecified);
+
+        start = start.ToUniversalTime();
+        end = end.ToUniversalTime();
+        end = end < start ? start : end;
+        return new EventSchedule
+        {
+            StartLocal = Wall(start, zone),
+            EndLocal = Wall(end, zone),
+            TimeZoneId = zone.Id,
+            StartUtc = start,
+            EndUtc = end,
+        };
+    }
+
     /// <summary>The day the event starts on: of an all-day event its first day, and otherwise in its own zone.</summary>
     public DateOnly FirstDay => IsAllDay ? StartDate!.Value : DateOnly.FromDateTime(StartLocal!.Value);
 

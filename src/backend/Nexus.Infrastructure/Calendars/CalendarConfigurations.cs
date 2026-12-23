@@ -16,6 +16,12 @@ internal sealed class CalendarConfiguration : IEntityTypeConfiguration<NexusCale
             table.HasCheckConstraint("CK_Calendars_Name_NotBlank", "char_length(btrim(\"Name\")) > 0");
             table.HasCheckConstraint("CK_Calendars_Kind", $"\"Kind\" IN ({Quoted(Enum.GetNames<CalendarKind>())})");
             table.HasCheckConstraint("CK_Calendars_ColourKey", $"\"ColourKey\" IN ({Quoted(CalendarColours.All)})");
+            table.HasCheckConstraint(
+                "CK_Calendars_Account",
+                "(\"Kind\" = 'Google') = (\"AccountId\" IS NOT NULL) AND (\"Kind\" = 'Google') = (\"ExternalCalendarId\" IS NOT NULL)");
+            table.HasCheckConstraint(
+                "CK_Calendars_CanModify",
+                "NOT (\"CanModify\" AND \"AccessRole\" IS NOT NULL AND \"AccessRole\" IN ('reader', 'freeBusyReader'))");
         });
 
         builder.HasKey(c => c.Id);
@@ -28,8 +34,20 @@ internal sealed class CalendarConfiguration : IEntityTypeConfiguration<NexusCale
         // The target of the events' composite foreign key, so that an event can only be in a calendar of its own owner.
         builder.HasAlternateKey(c => new { c.OwnerId, c.Id }).HasName("AK_Calendars_OwnerId_Id");
 
-        // One calendar of each kind for each user, also when two first reads race.
-        builder.HasIndex(c => new { c.OwnerId, c.Kind }).IsUnique();
+        // One NEXUS calendar of each kind for each user, also when two first reads race.
+        builder.HasIndex(c => new { c.OwnerId, c.Kind }).IsUnique().HasFilter("\"Kind\" <> 'Google'");
+
+        builder.Property(c => c.ExternalCalendarId).HasMaxLength(NexusCalendar.ExternalIdMaxLength);
+        builder.Property(c => c.AccessRole).HasMaxLength(NexusCalendar.AccessRoleMaxLength);
+
+        // A calendar of an account can only belong to an account of its own owner, and goes with it.
+        builder.HasOne<CalendarAccount>().WithMany()
+            .HasForeignKey(c => new { c.OwnerId, c.AccountId })
+            .HasPrincipalKey(a => new { a.OwnerId, a.Id })
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.HasIndex(c => new { c.OwnerId, c.AccountId, c.ExternalCalendarId })
+            .IsUnique()
+            .HasFilter("\"ExternalCalendarId\" IS NOT NULL");
     }
 
     private static string Quoted(IEnumerable<string> values) => string.Join(", ", values.Select(value => $"'{value}'"));
@@ -46,6 +64,8 @@ internal sealed class CalendarEventConfiguration : IEntityTypeConfiguration<Cale
         {
             table.HasCheckConstraint("CK_CalendarEvents_Title_NotBlank", "char_length(btrim(\"Title\")) > 0");
             table.HasCheckConstraint("CK_CalendarEvents_Origin", "\"Origin\" IN ('Nexus', 'Google')");
+            table.HasCheckConstraint(
+                "CK_CalendarEvents_External", "(\"Origin\" = 'Google') = (\"ExternalEventId\" IS NOT NULL)");
 
             // An all-day event has dates and nothing else. A timed event has local times, its zone and the instants.
             table.HasCheckConstraint(
@@ -54,7 +74,8 @@ internal sealed class CalendarEventConfiguration : IEntityTypeConfiguration<Cale
                 + "AND \"StartLocal\" IS NULL AND \"EndLocal\" IS NULL AND \"TimeZoneId\" IS NULL AND \"StartUtc\" IS NULL AND \"EndUtc\" IS NULL) "
                 + "OR (NOT \"IsAllDay\" AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL "
                 + "AND \"StartLocal\" IS NOT NULL AND \"EndLocal\" IS NOT NULL AND \"TimeZoneId\" IS NOT NULL "
-                + "AND \"StartUtc\" IS NOT NULL AND \"EndUtc\" IS NOT NULL AND \"EndUtc\" > \"StartUtc\")");
+                + "AND \"StartUtc\" IS NOT NULL AND \"EndUtc\" IS NOT NULL "
+                + "AND (\"EndUtc\" > \"StartUtc\" OR (\"Origin\" = 'Google' AND \"EndUtc\" = \"StartUtc\")))");
 
             table.HasCheckConstraint("CK_CalendarEvents_Status", "\"Status\" IN ('Confirmed', 'Cancelled')");
 
@@ -110,5 +131,14 @@ internal sealed class CalendarEventConfiguration : IEntityTypeConfiguration<Cale
             .AreNullsDistinct(false)
             .HasFilter("\"RecurringEventId\" IS NOT NULL");
         builder.HasIndex(e => new { e.OwnerId, e.RecurrenceUntilUtc }).HasFilter("\"RecurrenceRule\" IS NOT NULL");
+
+        builder.Property(e => e.ExternalEventId).HasMaxLength(CalendarEvent.ExternalIdMaxLength);
+        builder.Property(e => e.ExternalEtag).HasMaxLength(256);
+        builder.Property(e => e.ExternalWebLink).HasMaxLength(CalendarEvent.ExternalLinkMaxLength);
+
+        // One row for each of a provider's events, so that reading a change twice cannot duplicate it.
+        builder.HasIndex(e => new { e.CalendarId, e.ExternalEventId })
+            .IsUnique()
+            .HasFilter("\"ExternalEventId\" IS NOT NULL");
     }
 }
