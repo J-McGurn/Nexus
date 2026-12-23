@@ -69,12 +69,6 @@ a.nav-item.active {
   font-weight: 600;
 }
 
-.nav-item--unavailable {
-  color: var(--color-text-muted);
-  font-style: italic;
-  cursor: not-allowed;
-}
-
 .menu-scrim {
   display: none;
 }

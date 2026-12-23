@@ -156,4 +156,41 @@ describe('design token contrast', () => {
       });
     }
   }
+
+  const presets = [
+    'blue',
+    'teal',
+    'violet',
+    'rose',
+    'amber',
+    'green',
+    'slate',
+    'orange',
+  ];
+
+  for (const scheme of schemes) {
+    it(`keeps every calendar colour legible in the ${scheme} scheme`, () => {
+      for (const preset of presets) {
+        const token = (part: string) => `--color-cal-${preset}-${part}`;
+        const pairs: [string, string, number][] = [
+          // An entry's text, and the muted text of a completed one.
+          [token('ink'), token('tint'), 4.5],
+          // The bar on an entry, and the dot and checkbox on the page.
+          [token('edge'), token('tint'), 3],
+          [token('edge'), '--color-surface', 3],
+          [token('edge'), '--color-surface-muted', 3],
+        ];
+        for (const [foreground, background, minimum] of pairs) {
+          const ratio = contrast(
+            resolve(foreground, scheme, undefined),
+            resolve(background, scheme, undefined),
+          );
+          expect(
+            ratio,
+            `${foreground} on ${background} is ${ratio.toFixed(2)}:1`,
+          ).toBeGreaterThanOrEqual(minimum);
+        }
+      }
+    });
+  }
 });

@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { expect, type Locator, type Page } from '@playwright/test';
+import { FakeCalendar } from '../src/test/fakeCalendar';
 import { FakeModules } from '../src/test/fakeModules';
 import { FakeNotes } from '../src/test/fakeNotes';
 
@@ -162,6 +163,31 @@ export async function stubNotes(page: Page, modules = new FakeModules()) {
     },
   );
   return notes;
+}
+
+/**
+ * Stubs the session and the calendar routes with the stateful fake that the unit tests use, over the same projects and
+ * tasks as their own pages show.
+ */
+export async function stubCalendar(page: Page, modules = new FakeModules()) {
+  await stubModules(page, modules);
+  const calendar = new FakeCalendar(modules);
+  await page.route(/\/api\/v1\/calendars?(\/|\?|$)/, async (route) => {
+    const request = route.request();
+    const response = calendar.handle(
+      stubbedUser.id,
+      request.method(),
+      new URL(request.url()),
+      (request.postDataJSON() ?? {}) as Record<string, unknown>,
+      'Europe/London',
+    );
+    await route.fulfill({
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: response.status === 204 ? '' : await response.text(),
+    });
+  });
+  return calendar;
 }
 
 /** Whether the page can be scrolled sideways, which it never should be. */

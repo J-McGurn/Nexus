@@ -18,18 +18,10 @@ export function PrimaryNav({ open }: PrimaryNavProps) {
         {navigationItems.map((item) => (
           <li key={item.label}>
             {/* Home is current only on itself. A module is also current on the pages of its records. */}
-            {item.to ? (
-              <NavLink to={item.to} end={item.to === '/'} className="nav-item">
-                <Icon name={item.icon} />
-                {item.label}
-              </NavLink>
-            ) : (
-              <span className="nav-item nav-item--unavailable">
-                <Icon name={item.icon} />
-                {item.label}
-                <span className="visually-hidden"> (not yet available)</span>
-              </span>
-            )}
+            <NavLink to={item.to} end={item.to === '/'} className="nav-item">
+              <Icon name={item.icon} />
+              {item.label}
+            </NavLink>
           </li>
         ))}
       </ul>
