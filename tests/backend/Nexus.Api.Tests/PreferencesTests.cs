@@ -8,6 +8,8 @@ using Nexus.Application.Ownership;
 using Nexus.Application.Preferences;
 using Nexus.Domain.Preferences;
 
+using static Nexus.Api.Tests.Support.ModuleRequests;
+
 namespace Nexus.Api.Tests;
 
 public sealed class PreferencesTests : IDisposable
@@ -20,6 +22,8 @@ public sealed class PreferencesTests : IDisposable
 
     private sealed record Preferences(string Theme, string Accent, bool IsSaved);
 
+    private sealed record WithTimeZone(string Theme, string Accent, bool IsSaved, string? TimeZoneId);
+
     private static async Task<Preferences> ReadAsync(HttpResponseMessage response) =>
         (await response.Content.ReadFromJsonAsync<Preferences>(Ct))!;
 
@@ -30,6 +34,46 @@ public sealed class PreferencesTests : IDisposable
         await using var command = new NpgsqlCommand("""SELECT count(*) FROM "UserPreferences" WHERE "OwnerId" = @id""", connection);
         command.Parameters.AddWithValue("id", owner);
         return (int)(long)(await command.ExecuteScalarAsync(Ct))!;
+    }
+
+    [Fact]
+    public async Task A_time_zone_is_saved_by_its_iana_name_and_kept_when_a_later_save_leaves_it_out()
+    {
+        var (client, _) = await _factory.NewUserAsync();
+        const string path = "/api/v1/me/preferences";
+
+        Assert.Null((await (await client.GetAsync(path)).ReadAsync<WithTimeZone>()).TimeZoneId);
+
+        var first = await (await client.PutAsync(path, new { theme = "dark", accent = "blue", timeZoneId = "Europe/London" }))
+            .ReadAsync<WithTimeZone>();
+        Assert.Equal("Europe/London", first.TimeZoneId);
+
+        // A change of appearance never clears the zone.
+        var appearance = await (await client.PutAsync(path, new { theme = "light", accent = "teal" })).ReadAsync<WithTimeZone>();
+        Assert.Equal(new WithTimeZone("light", "teal", true, "Europe/London"), appearance);
+        Assert.Equal(appearance, await (await client.GetAsync(path)).ReadAsync<WithTimeZone>());
+
+        var changed = await (await client.PutAsync(path, new { theme = "light", accent = "teal", timeZoneId = "Asia/Kolkata" }))
+            .ReadAsync<WithTimeZone>();
+        Assert.Equal("Asia/Kolkata", changed.TimeZoneId);
+    }
+
+    [Theory]
+    [InlineData("Nowhere/City")]
+    [InlineData("europe/london")]
+    [InlineData("GMT Standard Time")]
+    [InlineData("+01:00")]
+    [InlineData("")]
+    public async Task A_time_zone_that_is_not_an_iana_name_is_refused_and_changes_nothing(string timeZoneId)
+    {
+        var (client, id) = await _factory.NewUserAsync();
+
+        var response = await client.PutAsync("/api/v1/me/preferences", new { theme = "dark", accent = "blue", timeZoneId });
+
+        var problem = await response.ReadAsync<System.Text.Json.JsonElement>(HttpStatusCode.BadRequest);
+        Assert.Equal("invalid_time_zone", problem.GetProperty("code").GetString());
+        Assert.True(problem.GetProperty("errors").TryGetProperty("timeZoneId", out _));
+        Assert.Equal(0, await RowCountAsync(id));
     }
 
     [Fact]
@@ -227,6 +271,6 @@ public sealed class PreferencesTests : IDisposable
         var service = scope.ServiceProvider.GetRequiredService<IUserPreferencesService>();
 
         await Assert.ThrowsAsync<NoCurrentUserException>(() => service.GetAsync(Ct));
-        await Assert.ThrowsAsync<NoCurrentUserException>(() => service.SaveAsync(ThemePreference.Dark, AccentPreference.Teal, Ct));
+        await Assert.ThrowsAsync<NoCurrentUserException>(() => service.SaveAsync(ThemePreference.Dark, AccentPreference.Teal, null, Ct));
     }
 }

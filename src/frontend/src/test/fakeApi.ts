@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { FakeCalendar } from './fakeCalendar';
 import { FakeModules } from './fakeModules';
 import { FakeNotes } from './fakeNotes';
 import { jsonResponse } from './responses';
@@ -7,7 +8,11 @@ export interface FakeAccount {
   id: string;
   email: string;
   password: string;
-  preferences: { theme: string; accent: string } | null;
+  preferences: {
+    theme: string;
+    accent: string;
+    timeZoneId?: string | null;
+  } | null;
 }
 
 export type HealthMode =
@@ -70,6 +75,8 @@ export class FakeApi {
   readonly modules = new FakeModules();
   /** Folders and notes, kept per account. */
   readonly notes = new FakeNotes(() => this.modules.projects);
+  /** Calendars and events, with the dates of the tasks and projects. */
+  readonly calendar = new FakeCalendar(this.modules);
   private interceptions: {
     method: string;
     path: RegExp;
@@ -194,6 +201,12 @@ export class FakeApi {
     }
 
     const input = (body ?? {}) as Record<string, unknown>;
+    if (/^\/api\/v1\/calendars?(\/|\?|$)/.test(path)) {
+      if (!this.current) return problem(401, 'Unauthorized');
+      const url = new URL(path, 'http://fake.test');
+      const zone = this.current.preferences?.timeZoneId ?? 'UTC';
+      return this.calendar.handle(this.current.id, method, url, input, zone);
+    }
     if (/^\/api\/v1\/(projects|tasks)(\/|\?|$)/.test(path)) {
       if (!this.current) return problem(401, 'Unauthorized');
       const url = new URL(path, 'http://fake.test');
@@ -266,9 +279,14 @@ export class FakeApi {
         );
       case 'PUT /api/v1/me/preferences':
         return this.preferences(() => {
+          // A time zone that is left out keeps the saved one, as in the real API.
+          const timeZoneId =
+            (input.timeZoneId as string | undefined) ??
+            this.current!.preferences?.timeZoneId;
           this.current!.preferences = {
             theme: String(input.theme),
             accent: String(input.accent),
+            ...(timeZoneId ? { timeZoneId } : {}),
           };
           return jsonResponse({ ...this.current!.preferences, isSaved: true });
         });

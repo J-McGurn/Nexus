@@ -11,6 +11,8 @@ public static class RateLimitingExtensions
 {
     public const string SignInPolicy = "sign-in";
     public const string RegistrationPolicy = "registration";
+    public const string CalendarAuthorisationPolicy = "calendar-authorisation";
+    public const string CalendarNotificationPolicy = "calendar-notification";
 
     /// <summary>
     /// Registers the built-in rate limiter for sign-in and registration, partitioned by client IP address, and the
@@ -23,10 +25,12 @@ public static class RateLimitingExtensions
         services.AddOptions<RateLimitingOptions>()
             .Bind(configuration.GetSection(RateLimitingOptions.SectionName))
             .Validate(
-                options => IsValid(options.SignIn) && IsValid(options.Registration) && IsValid(options.Upload),
+                options => IsValid(options.SignIn) && IsValid(options.Registration) && IsValid(options.Upload)
+                    && IsValid(options.CalendarSync) && IsValid(options.CalendarNotification),
                 "Each rate limit needs a permit limit of at least 1 and a window between 1 second and 1 day.")
             .ValidateOnStart();
         services.AddSingleton<UploadRateLimiter>();
+        services.AddSingleton<CalendarSyncRateLimiter>();
 
         services.AddRateLimiter(limiter =>
         {
@@ -34,6 +38,12 @@ public static class RateLimitingExtensions
             limiter.OnRejected = WriteRejectionAsync;
             limiter.AddPolicy(SignInPolicy, context => Partition(context, SignInPolicy, o => o.SignIn));
             limiter.AddPolicy(RegistrationPolicy, context => Partition(context, RegistrationPolicy, o => o.Registration));
+            // Starting a connection to another provider is limited as sign-in is.
+            limiter.AddPolicy(
+                CalendarAuthorisationPolicy, context => Partition(context, CalendarAuthorisationPolicy, o => o.SignIn));
+            limiter.AddPolicy(
+                CalendarNotificationPolicy,
+                context => Partition(context, CalendarNotificationPolicy, o => o.CalendarNotification));
         });
 
         var knownProxies = configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? [];

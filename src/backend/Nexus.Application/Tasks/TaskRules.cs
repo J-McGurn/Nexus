@@ -40,6 +40,19 @@ public static class TaskRules
         return (normalisedTitle, normalisedDescription);
     }
 
+    public const string DueBeforeStartMessage = "The due date must be on or after the start date.";
+
+    /// <summary>Checks a request that changes only the due date. Removing the date is done by editing the task.</summary>
+    public static void ValidateDueDate(ValidationErrors errors, DateOnly? dueDate)
+    {
+        if (dueDate is null)
+        {
+            errors.Add("dueDate", "Give a due date.");
+        }
+
+        CheckDate(errors, "dueDate", "due date", dueDate);
+    }
+
     /// <summary>Returns the reason to record with a move: null for a move that takes none.</summary>
     public static string? ValidateMove(ValidationErrors errors, TaskMove move, string? reason)
     {

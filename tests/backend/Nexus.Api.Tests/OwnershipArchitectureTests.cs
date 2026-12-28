@@ -74,8 +74,14 @@ public class OwnershipArchitectureTests
     [Fact]
     public void IgnoreQueryFilters_is_not_used_in_the_application()
     {
-        // The allow-list is empty. Adding to it is a decision that needs a reason in the pull request.
-        string[] allowList = [];
+        // Adding to this list is a decision that needs a reason in the pull request. One entry finds which calendar
+        // accounts the background sync should run next, and the other whose a notification from Google is. Both run
+        // with no user, and return identifiers only.
+        string[] allowList =
+        [
+            Path.Combine("Nexus.Infrastructure", "Calendars", "Google", "CalendarChannelLookup.cs"),
+            Path.Combine("Nexus.Infrastructure", "Calendars", "Google", "DueCalendarAccounts.cs"),
+        ];
 
         var offenders = ApplicationSources()
             .Where(file => File.ReadAllText(file).Contains("IgnoreQueryFilters", StringComparison.Ordinal))
@@ -84,6 +90,18 @@ public class OwnershipArchitectureTests
             .ToList();
 
         Assert.Empty(offenders);
+    }
+
+    /// <summary>Saying whom background work acts for is as sensitive as reading claims: one place does it.</summary>
+    [Fact]
+    public void Only_the_calendar_sync_runner_says_whom_a_scope_acts_for()
+    {
+        var callers = ApplicationSources()
+            .Where(file => File.ReadAllText(file).Contains(".ActAs(", StringComparison.Ordinal))
+            .Select(Path.GetFileName)
+            .ToList();
+
+        Assert.Equal(["CalendarSync.cs"], callers);
     }
 
     [Fact]
@@ -118,12 +136,15 @@ public class OwnershipArchitectureTests
         // check, a composite foreign key and cross-user tests.
         string[] references =
         [
-            "CreateNoteFolderRequest.ParentFolderId", "CreateNoteRequest.FolderId", "CreateTaskRequest.ProjectId",
+            "CreateEventRequest.CalendarId", "CreateNoteFolderRequest.ParentFolderId", "CreateNoteRequest.FolderId",
+            "CreateTaskRequest.ProjectId",
             "MoveNoteFolderRequest.ParentFolderId", "MoveNoteRequest.FolderId", "ProjectAssociationRequest.ProjectId",
             "UpdateTaskRequest.ProjectId",
         ];
         var offenders = requests
             .SelectMany(request => request.GetProperties().Select(property => (Type: request.Name, property.Name)))
+            // A time zone identifier names an IANA zone, not a record.
+            .Where(p => p.Name != "TimeZoneId")
             .Where(p => p.Name.Contains("Owner", StringComparison.OrdinalIgnoreCase)
                 || p.Name.Contains("User", StringComparison.OrdinalIgnoreCase)
                 || p.Name.EndsWith("Id", StringComparison.Ordinal))

@@ -42,7 +42,7 @@ describe('HomePage', () => {
     await screen.findByText('The NEXUS API is healthy.');
   });
 
-  it('shows the system status, a link card for each module and a placeholder for each unavailable one', async () => {
+  it('shows the system status and a link card for each module', async () => {
     renderHome();
 
     const widgets = screen.getByRole('list', { name: 'Dashboard widgets' });
@@ -55,18 +55,12 @@ describe('HomePage', () => {
       ['Tasks', '/tasks'],
       ['Projects', '/projects'],
       ['Notes', '/notes'],
+      ['Calendar', '/calendar'],
     ]) {
       const card = within(widgets).getByRole('region', { name: module });
       expect(
         within(card).getByRole('link', { name: `Open ${module}` }),
       ).toHaveAttribute('href', path);
-      expect(within(card).queryByText(/not yet available/)).toBeNull();
-    }
-    for (const module of ['Calendar']) {
-      const card = within(widgets).getByRole('region', { name: module });
-      expect(
-        within(card).getByText(`The ${module} module is not yet available.`),
-      ).toBeInTheDocument();
     }
     await screen.findByText('The NEXUS API is healthy.');
   });

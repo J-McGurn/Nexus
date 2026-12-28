@@ -1,5 +1,6 @@
 using Nexus.Api;
 using Nexus.Api.Authentication;
+using Nexus.Api.Calendars;
 using Nexus.Api.Health;
 using Nexus.Api.Me;
 using Nexus.Api.Notes;
@@ -16,6 +17,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddNexusAuthentication(builder.Environment);
 builder.Services.AddNexusRateLimiting(builder.Configuration);
+builder.Services.AddNexusGoogleCalendar(builder.Configuration);
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddOptions<NoteAttachmentOptions>()
@@ -59,6 +61,8 @@ api.MapMeEndpoints().MapPreferencesEndpoints();
 api.MapProjectEndpoints();
 api.MapTaskEndpoints();
 api.MapNoteEndpoints();
+api.MapCalendarEndpoints();
+api.MapGoogleEndpoints(app.Configuration.GetValue<bool>("Calendar:Push:Enabled"));
 
 app.Run();
 

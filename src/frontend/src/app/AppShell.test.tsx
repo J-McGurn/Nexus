@@ -21,7 +21,7 @@ describe('AppShell navigation', () => {
     stubApi({ signedInAs: defaultAccount });
   });
 
-  it('lists every module, and only the implemented ones are links', async () => {
+  it('lists every module as a link', async () => {
     await renderAt('/');
     const nav = screen.getByRole('navigation', { name: 'Primary' });
 
@@ -29,18 +29,12 @@ describe('AppShell navigation', () => {
       within(nav)
         .getAllByRole('listitem')
         .map((item) => item.textContent),
-    ).toEqual([
-      'Home',
-      'Tasks',
-      'Notes',
-      'Projects',
-      'Calendar (not yet available)',
-    ]);
+    ).toEqual(['Home', 'Tasks', 'Notes', 'Projects', 'Calendar']);
     expect(
       within(nav)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Home', 'Tasks', 'Notes', 'Projects']);
+    ).toEqual(['Home', 'Tasks', 'Notes', 'Projects', 'Calendar']);
     await screen.findByText('The NEXUS API is healthy.');
   });
 
@@ -78,14 +72,14 @@ describe('AppShell navigation', () => {
     );
   });
 
-  it('keeps unavailable modules out of the tab order', async () => {
+  it('reaches every module with the keyboard', async () => {
     const user = userEvent.setup();
     await renderAt('/');
     await screen.findByText('The NEXUS API is healthy.');
     const nav = screen.getByRole('navigation', { name: 'Primary' });
 
     const focusable = [];
-    for (let i = 0; i < 9; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       await user.tab();
       focusable.push(document.activeElement);
     }
@@ -93,7 +87,7 @@ describe('AppShell navigation', () => {
     expect(
       focusable.filter((element) => element && nav.contains(element)),
     ).toEqual(
-      ['Home', 'Tasks', 'Notes', 'Projects'].map((name) =>
+      ['Home', 'Tasks', 'Notes', 'Projects', 'Calendar'].map((name) =>
         within(nav).getByRole('link', { name }),
       ),
     );
@@ -213,7 +207,8 @@ describe('AppShell navigation', () => {
     await user.tab();
     await user.tab();
     await user.tab();
-    expect(screen.getByRole('link', { name: 'Projects' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('link', { name: 'Calendar' })).toHaveFocus();
     expect(menuButton).toHaveAttribute('aria-expanded', 'true');
     await user.tab();
 

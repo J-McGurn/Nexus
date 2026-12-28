@@ -56,6 +56,14 @@ public static class TaskEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        tasks.MapPost("{id:guid}/due-date", SetDueDateAsync)
+            .WithName("SetTaskDueDate")
+            .WithSummary("Changes only a task's due date. Needs the current version.")
+            .Produces<TaskResponse>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         tasks.MapPost("{id:guid}/moves", MoveAsync)
             .WithName("MoveTask")
             .WithSummary("Moves a task through the workflow. It is the only way its status changes.")
@@ -242,6 +250,22 @@ public static class TaskEndpoints
             new UpdateTaskCommand(
                 request.Title, request.Description, projectId, request.Priority, dueDate, request.Version, startDate),
             cancellationToken);
+        Log(loggerFactory, result, "updated");
+        return result.ToHttp(TaskResponse.From);
+    }
+
+    private static async Task<IResult> SetDueDateAsync(
+        Guid id, SetDueDateRequest request, ITaskService service, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        var dueDate = QueryParsing.Date(errors, "dueDate", "due date", request.DueDate);
+        if (errors.HasErrors)
+        {
+            TextRules.RequireVersion(errors, request.Version);
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        var result = await service.SetDueDateAsync(id, dueDate, request.Version, cancellationToken);
         Log(loggerFactory, result, "updated");
         return result.ToHttp(TaskResponse.From);
     }

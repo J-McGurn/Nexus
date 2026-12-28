@@ -27,11 +27,26 @@ public static class ProjectRules
             errors.Add("keyPrefix", PrefixFormatMessage);
         }
 
+        CheckTargetDate(errors, targetDate);
+        return (normalisedName, normalisedDescription, prefix);
+    }
+
+    /// <summary>Checks a request that changes only the target date. Removing it is done by editing the project.</summary>
+    public static void ValidateTargetDate(ValidationErrors errors, DateOnly? targetDate)
+    {
+        if (targetDate is null)
+        {
+            errors.Add("targetDate", "Give a target date.");
+        }
+
+        CheckTargetDate(errors, targetDate);
+    }
+
+    private static void CheckTargetDate(ValidationErrors errors, DateOnly? targetDate)
+    {
         if (targetDate is { } date && (date < TaskItem.DateMinimum || date > TaskItem.DateMaximum))
         {
             errors.Add("targetDate", $"The target date must be between {TaskItem.DateMinimum:yyyy-MM-dd} and {TaskItem.DateMaximum:yyyy-MM-dd}.");
         }
-
-        return (normalisedName, normalisedDescription, prefix);
     }
 }

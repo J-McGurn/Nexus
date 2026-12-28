@@ -25,6 +25,7 @@ public static class AuthenticationExtensions
         services.AddScoped<SessionSignIn>();
 
         services.AddHttpContextAccessor();
+        services.AddScoped<ActingOwner>();
         services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
 
         services.AddAuthentication(IdentityConstants.ApplicationScheme)

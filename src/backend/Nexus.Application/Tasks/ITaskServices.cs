@@ -27,6 +27,13 @@ public interface ITaskService
     Task<ServiceResult> DeleteAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Changes only the due date, as a drag on the calendar does. It needs the version that the caller read, and is
+    /// recorded in the history like any other edit.
+    /// </summary>
+    Task<ServiceResult<TaskModel>> SetDueDateAsync(
+        Guid id, DateOnly? dueDate, string? version, CancellationToken cancellationToken);
+
+    /// <summary>
     /// For the Projects module: takes the current user's tasks out of a project that is about to be deleted, and
     /// returns how many there were. It must run inside the caller's transaction, and refuses to run without one, so
     /// that the tasks are never unlinked unless the whole operation succeeds.

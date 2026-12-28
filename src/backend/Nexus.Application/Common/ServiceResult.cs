@@ -18,6 +18,9 @@ public abstract record ServiceResult<T>
     /// The request does not fit the record as it is now. Without a code, the record changed since the caller read it.
     /// </summary>
     public sealed record Conflict(string? Code = null, string? Detail = null) : ServiceResult<T>;
+
+    /// <summary>The caller's own record, which a policy does not let them change in this way.</summary>
+    public sealed record Forbidden(string Code, string Detail) : ServiceResult<T>;
 }
 
 /// <summary>The outcome of a use case that returns no value.</summary>
@@ -28,5 +31,7 @@ public abstract record ServiceResult
     public sealed record NotFound : ServiceResult;
 
     /// <summary>The change lost a race, for example a task was linked to a project while the project was being deleted.</summary>
-    public sealed record Conflict : ServiceResult;
+    public sealed record Conflict(string? Code = null, string? Detail = null) : ServiceResult;
+
+    public sealed record Forbidden(string Code, string Detail) : ServiceResult;
 }

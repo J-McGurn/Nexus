@@ -2,16 +2,14 @@ import { expect, test } from '@playwright/test';
 import { focusedName, stubHealth, tabThrough } from './support';
 
 test.describe('Keyboard navigation on a wide screen', () => {
-  test('tabs through the header and the implemented modules, and skips unavailable ones', async ({
-    page,
-  }) => {
+  test('tabs through the header and every module', async ({ page }) => {
     await stubHealth(page, 'unavailable');
     await page.goto('/');
     await expect(page.getByRole('alert')).toBeVisible();
 
-    const order = await tabThrough(page, 9);
+    const order = await tabThrough(page, 10);
 
-    // The Menu button is hidden on wide screens, and Calendar is not a link.
+    // The Menu button is hidden on wide screens.
     expect(order).toEqual([
       'Skip to main content',
       'NEXUS',
@@ -21,6 +19,7 @@ test.describe('Keyboard navigation on a wide screen', () => {
       'Tasks',
       'Notes',
       'Projects',
+      'Calendar',
       'Try again',
     ]);
   });
@@ -29,9 +28,10 @@ test.describe('Keyboard navigation on a wide screen', () => {
     await stubHealth(page, 'unavailable');
     await page.goto('/');
     await expect(page.getByRole('alert')).toBeVisible();
-    await tabThrough(page, 9);
+    await tabThrough(page, 10);
 
-    expect(await tabThrough(page, 8, 'Shift+Tab')).toEqual([
+    expect(await tabThrough(page, 9, 'Shift+Tab')).toEqual([
+      'Calendar',
       'Projects',
       'Notes',
       'Tasks',
@@ -50,7 +50,7 @@ test.describe('Keyboard navigation on a wide screen', () => {
     await page.goto('/');
     await expect(page.getByText('The NEXUS API is healthy.')).toBeVisible();
 
-    const order = await tabThrough(page, 11);
+    const order = await tabThrough(page, 13);
 
     expect(order).toEqual([
       'Skip to main content',
@@ -61,9 +61,11 @@ test.describe('Keyboard navigation on a wide screen', () => {
       'Tasks',
       'Notes',
       'Projects',
+      'Calendar',
       'Open Tasks',
       'Open Notes',
       'Open Projects',
+      'Open Calendar',
     ]);
   });
 

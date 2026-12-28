@@ -92,6 +92,9 @@ public sealed class ApiProtectionTests : IDisposable
             .Where(e => e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("GET") == true)
             .Select(e => System.Text.RegularExpressions.Regex.Replace(e.RoutePattern.RawText!, @"\{[^}]+\}", Guid.NewGuid().ToString()))
             .Where(p => !p.Contains("/health", StringComparison.Ordinal))
+            // Where Google sends the browser back. Its redirect, to a fixed page of the application, is its purpose:
+            // see GoogleConnectionTests.
+            .Where(p => p != "/api/v1/calendar/google/callback")
             .Distinct()
             .ToList();
 

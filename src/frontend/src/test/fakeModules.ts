@@ -462,6 +462,12 @@ export class FakeModules {
 
     const project = mine.find((candidate) => candidate.id === id);
     if (!project) return notFound();
+    if (action === 'target-date') {
+      if (body.version !== project.version) return conflict();
+      project.targetDate = String(body.targetDate);
+      this.touch(project);
+      return jsonResponse(this.projectResponse(project));
+    }
     if (action === 'activity') {
       const entries = this.history
         .filter((entry) =>
@@ -563,6 +569,24 @@ export class FakeModules {
       return this.activity(task, action, url);
     }
     if (action === 'moves') return this.move(task, body);
+    if (action === 'due-date') {
+      if (body.version !== task.version) return conflict();
+      const dueDate = String(body.dueDate);
+      if (task.startDate && dueDate < task.startDate) {
+        return invalid(
+          'dueDate',
+          'The due date must be on or after the start date.',
+        );
+      }
+      this.record(task, {
+        field: 'dueDate',
+        oldValue: task.dueDate,
+        newValue: dueDate,
+      });
+      task.dueDate = dueDate;
+      this.touch(task);
+      return jsonResponse(this.taskResponse(task));
+    }
     if (method === 'GET') return jsonResponse(this.taskResponse(task));
     if (method === 'DELETE') {
       this.tasks = this.tasks.filter((other) => other !== task);

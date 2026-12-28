@@ -22,6 +22,10 @@ const paths = {
   folder:
     'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z',
   chevronRight: 'M9 6l6 6-6 6',
+  chevronLeft: 'M15 6l-6 6 6 6',
+  flag: 'M6 21V4M6 4h11l-2.5 4L17 12H6',
+  repeat:
+    'M4 12V9a3 3 0 0 1 3-3h12M16 3l3 3-3 3M20 12v3a3 3 0 0 1-3 3H5M8 21l-3-3 3-3',
   more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
   plus: 'M12 5v14M5 12h14',
   textSmaller: 'M3 18 8.5 6 14 18M5 14h7M16 9h6',
@@ -41,6 +45,9 @@ const paths = {
   undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   redo: 'm15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
   progress: 'M12 4a8 8 0 1 0 8 8M12 4a8 8 0 0 1 8 8M12 8v4l3 2',
+  lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  // A plain capital G, the mark of an entry from Google. It is not Google's logo.
+  google: 'M18 7.5A7.5 7.5 0 1 0 19.5 12H12',
 } as const;
 
 export type IconName = keyof typeof paths;

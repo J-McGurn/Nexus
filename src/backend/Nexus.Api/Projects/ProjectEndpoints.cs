@@ -51,6 +51,14 @@ public static class ProjectEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        projects.MapPost("{id:guid}/target-date", SetTargetDateAsync)
+            .WithName("SetProjectTargetDate")
+            .WithSummary("Changes only a project's target date. Needs the current version.")
+            .Produces<ProjectResponse>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         projects.MapPost("{id:guid}/archive", ArchiveAsync)
             .WithName("ArchiveProject")
             .WithSummary("Archives a project. Repeating it changes nothing.")
@@ -150,6 +158,26 @@ public static class ProjectEndpoints
             id,
             new UpdateProjectCommand(request.Name, request.Description, request.Version, request.KeyPrefix, targetDate),
             cancellationToken);
+        Log(loggerFactory, result, "updated");
+        return result.ToHttp(ProjectResponse.From);
+    }
+
+    private static async Task<IResult> SetTargetDateAsync(
+        Guid id,
+        SetTargetDateRequest request,
+        IProjectService service,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        var errors = new ValidationErrors();
+        var targetDate = QueryParsing.Date(errors, "targetDate", "target date", request.TargetDate);
+        if (errors.HasErrors)
+        {
+            TextRules.RequireVersion(errors, request.Version);
+            return TypedResults.ValidationProblem(errors.ToDictionary());
+        }
+
+        var result = await service.SetTargetDateAsync(id, targetDate, request.Version, cancellationToken);
         Log(loggerFactory, result, "updated");
         return result.ToHttp(ProjectResponse.From);
     }

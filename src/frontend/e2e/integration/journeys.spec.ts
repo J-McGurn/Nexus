@@ -57,6 +57,7 @@ test('Journey 1: a new account registers, changes its appearance, and keeps it a
       theme: 'dark',
       accent: 'violet',
       isSaved: true,
+      timeZoneId: null,
     });
     await page.reload();
     await expect(
@@ -150,7 +151,12 @@ test('Journey 3: two users on one browser never see each other’s preferences',
     // The page shows these values before the account has them, so wait for the save to arrive.
     await expect
       .poll(() => serverPreferences(page))
-      .toEqual({ theme: 'system', accent: 'blue', isSaved: true });
+      .toEqual({
+        theme: 'system',
+        accent: 'blue',
+        isSaved: true,
+        timeZoneId: null,
+      });
   });
 
   await test.step('user B saves different preferences and signs out', async () => {
@@ -166,6 +172,7 @@ test('Journey 3: two users on one browser never see each other’s preferences',
       theme: 'dark',
       accent: 'teal',
       isSaved: true,
+      timeZoneId: null,
     });
   });
 

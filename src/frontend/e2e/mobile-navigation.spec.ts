@@ -130,7 +130,7 @@ test.describe('Navigation on a narrow screen', () => {
     await menuButton(page).click();
     await menuButton(page).focus();
 
-    expect(await tabThrough(page, 8)).toEqual([
+    expect(await tabThrough(page, 9)).toEqual([
       'NEXUS',
       'Appearance',
       'Account',
@@ -138,6 +138,7 @@ test.describe('Navigation on a narrow screen', () => {
       'Tasks',
       'Notes',
       'Projects',
+      'Calendar',
       'Try again',
     ]);
   });
@@ -147,7 +148,7 @@ test.describe('Navigation on a narrow screen', () => {
   }) => {
     await menuButton(page).click();
     // The last link of the menu, so that the next stop is in the content.
-    await navigation(page).getByRole('link', { name: 'Projects' }).focus();
+    await navigation(page).getByRole('link', { name: 'Calendar' }).focus();
 
     await page.keyboard.press('Tab');
 

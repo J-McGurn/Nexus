@@ -24,7 +24,8 @@ public class ModuleMigrationTests
             [
                 "InitialIdentityAndPreferences", "AddProjects", "AddTasks", "AddTaskPriorityAndDueDate",
                 "AddWorkflowKeysAndHistory", "AddTaskCommentsAndStartDate", "AddProjectTargetDate",
-                "AddNotes", "AddNoteAttachments",
+                "AddNotes", "AddNoteAttachments", "AddUserTimeZone", "AddTaskAndProjectDateIndexes", "AddCalendars",
+                "AddCalendarEvents", "AddCalendarRecurrence", "AddGoogleCalendarAccounts", "AddCalendarSyncOperations", "AddCalendarPushChannels",
             ],
             applied.Select(id => id[(id.IndexOf('_') + 1)..]));
     }
@@ -67,7 +68,7 @@ public class ModuleMigrationTests
     /// Uses an empty database of its own, created and dropped here, because it has to move the schema backwards and
     /// forwards. It is on the same server as the test database, and its name can be nothing else.
     /// </summary>
-    private static async Task WithScratchDatabaseAsync(
+    internal static async Task WithScratchDatabaseAsync(
         Func<IMigrator, Func<string, Task<object?>>, Task> test)
     {
         var name = $"{TestDatabase.Name}_migrations_{Guid.NewGuid():N}";

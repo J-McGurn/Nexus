@@ -2,11 +2,15 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Nexus.Application.Calendars;
+using Nexus.Application.Calendars.Google;
 using Nexus.Application.Identity;
 using Nexus.Application.Notes;
 using Nexus.Application.Preferences;
 using Nexus.Application.Projects;
 using Nexus.Application.Tasks;
+using Nexus.Infrastructure.Calendars;
+using Nexus.Infrastructure.Calendars.Google;
 using Nexus.Infrastructure.Identity;
 using Nexus.Infrastructure.Notes;
 using Nexus.Infrastructure.Persistence;
@@ -46,6 +50,15 @@ public static class DependencyInjection
         services.AddScoped<INoteFolderService, NoteFolderService>();
         services.AddScoped<INoteService, NoteService>();
         services.AddScoped<INoteAttachmentService, NoteAttachmentService>();
+        services.AddSingleton<IRecurrenceExpander, IcalRecurrenceExpander>();
+        services.AddScoped<ICalendarService, CalendarService>();
+        services.AddSingleton<ITokenProtector, AesGcmTokenProtector>();
+        services.AddScoped<IGoogleConnectionService, GoogleConnectionService>();
+        services.AddScoped<IGoogleCalendarSelection, GoogleCalendarSelection>();
+        services.AddScoped<ICalendarSyncEngine, GoogleSyncEngine>();
+        services.AddScoped<IDueCalendarAccounts, DueCalendarAccounts>();
+        services.AddScoped<ICalendarOutbox, CalendarOutbox>();
+        services.AddScoped<ICalendarChannelLookup, CalendarChannelLookup>();
 
         services.AddHealthChecks()
             .AddDbContextCheck<NexusDbContext>(DatabaseHealthCheckName, customTestQuery: CheckDatabaseAsync);

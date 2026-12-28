@@ -7,6 +7,8 @@ import { RequireAuth } from '../features/auth/RequireAuth';
 import { SignInPage } from '../features/auth/SignInPage';
 // Held for as long as the page is, and saves before signing out, so it is not part of the page loaded on demand.
 import '../features/notes/sessionStore';
+// Removes what the calendar keeps in the browser on sign-out, also when its page was never opened.
+import '../features/calendar/storage';
 import { AccountAppearanceProvider } from '../features/preferences/AccountAppearanceProvider';
 import { ProjectDetailPage } from '../features/projects/ProjectDetailPage';
 import { ProjectsPage } from '../features/projects/ProjectsPage';
@@ -21,6 +23,13 @@ import { FocusOnNavigation } from './FocusOnNavigation';
 // The editor is by far the largest part of the application, so it is loaded when Notes is first opened.
 const NotesPage = lazy(async () => ({
   default: (await import('../features/notes/NotesPage')).NotesPage,
+}));
+const CalendarPage = lazy(async () => ({
+  default: (await import('../features/calendar/CalendarPage')).CalendarPage,
+}));
+const CalendarSettingsPage = lazy(async () => ({
+  default: (await import('../features/calendar/CalendarSettingsPage'))
+    .CalendarSettingsPage,
 }));
 
 export function App() {
@@ -42,6 +51,26 @@ export function App() {
                 element={
                   <Suspense fallback={<LoadingState label="Loading notes…" />}>
                     <NotesPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="calendar"
+                element={
+                  <Suspense
+                    fallback={<LoadingState label="Loading calendar…" />}
+                  >
+                    <CalendarPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="calendar/settings"
+                element={
+                  <Suspense
+                    fallback={<LoadingState label="Loading settings…" />}
+                  >
+                    <CalendarSettingsPage />
                   </Suspense>
                 }
               />

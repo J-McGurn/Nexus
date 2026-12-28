@@ -50,7 +50,7 @@ The proxy also applies to `npm run preview`, which serves the production build f
 | `npm run e2e` | Build the application, serve it, and run the Playwright tests in Chrome, with the API stubbed |
 | `npm run e2e:integration` | Run the Playwright journeys against the real API and an isolated database (see End-to-end tests) |
 
-Before opening a pull request, run `typecheck`, `lint`, `format:check`, `test` and `build`. Run `e2e` too when changing the shell, the design system, focus behaviour, or colours, and `e2e:integration` when changing authentication, the API client, the preferences, projects, tasks or notes.
+Before opening a pull request, run `typecheck`, `lint`, `format:check`, `test` and `build`. Run `e2e` too when changing the shell, the design system, focus behaviour, or colours, and `e2e:integration` when changing authentication, the API client, the preferences, projects, tasks, notes or the calendar.
 
 ## Structure
 
@@ -59,7 +59,7 @@ src/
 ├── main.tsx              entry point: StrictMode and BrowserRouter
 ├── app/                  route table, application shell, primary navigation and appearance dialog
 ├── pages/                one component per route
-├── features/             one folder per feature: auth, dashboard, notes, preferences, projects, system-status, tasks
+├── features/             one folder per feature: auth, calendar, dashboard, notes, preferences, projects, system-status, tasks
 ├── shared/               dates, list parameters in the address, sign-out and account-change guards and the page announcement hook
 ├── shared/api/           typed HTTP client, antiforgery token, the loading hook, paging and parsing
 ├── shared/appearance/    theme and accent colour: provider, hook, browser storage and save queue
@@ -70,7 +70,7 @@ src/
 
 End-to-end tests are outside `src/`, in `e2e/`, with the Playwright configurations in `playwright.config.ts` and `playwright.integration.config.ts`.
 
-Routes are `/sign-in` and `/register` (open to everyone), and `/` (home), `/tasks`, `/tasks/:taskId`, `/notes`, `/notes/:noteId`, `/projects`, `/projects/:projectId` and `*` (not found), which need a signed-in user. An anonymous visitor to a protected route is sent to `/sign-in`, with the page they asked for in `returnTo`, and is brought back to it after signing in. The shell provides a skip link, a header with the brand, a menu button, the Appearance button and the Account button, a primary navigation (`nav` named "Primary") and a `main` landmark.
+Routes are `/sign-in` and `/register` (open to everyone), and `/` (home), `/tasks`, `/tasks/:taskId`, `/notes`, `/notes/:noteId`, `/projects`, `/projects/:projectId`, `/calendar`, `/calendar/settings` and `*` (not found), which need a signed-in user. An anonymous visitor to a protected route is sent to `/sign-in`, with the page they asked for in `returnTo`, and is brought back to it after signing in. The shell provides a skip link, a header with the brand, a menu button, the Appearance button and the Account button, a primary navigation (`nav` named "Primary") and a `main` landmark.
 
 ## Application shell
 
@@ -78,11 +78,11 @@ On screens 48rem wide or more, the navigation is a sticky sidebar beside the con
 
 After a client-side navigation to a different path, focus moves to the `main` landmark, so that assistive technology announces the new page and the next Tab press continues from there. Notes counts as one page: choosing another note changes the address and leaves focus where it is. Focus does not move on the first page load, and the skip link works as before.
 
-Navigation items are listed in `app/navigation.ts`. An item with a `to` route is a link, and the current page is marked with `aria-current`. An item without one is shown as unavailable: it is muted, is not a link, cannot be focused, and is announced as "not yet available". Home, Tasks, Notes and Projects have routes. A module's entry is also current on the pages of its records. Calendar is not implemented.
+Navigation items are listed in `app/navigation.ts`: Home, Tasks, Notes, Projects and Calendar. The current page is marked with `aria-current`, and a module's entry is also current on the pages of its records.
 
 ## Home page
 
-The home page (`features/dashboard`) shows a greeting for the local time of day (morning from 05:00, afternoon from 12:00, evening from 18:00) and today's date. Below it is a fixed grid of cards: the system status card, a link card for Tasks, Notes and Projects, and a placeholder card for Calendar. The grid is a plain list in code. The widget registry, per-user layout and rearranging are **Not yet implemented**.
+The home page (`features/dashboard`) shows a greeting for the local time of day (morning from 05:00, afternoon from 12:00, evening from 18:00) and today's date. Below it is a fixed grid of cards: the system status card and a link card for Tasks, Notes, Projects and Calendar. The grid is a plain list in code. The widget registry, per-user layout and rearranging are **Not yet implemented**.
 
 ## Accounts
 
@@ -160,6 +160,28 @@ The `notes` feature is loaded on demand, because the editor is the largest part 
 
 A change to the editor's schema needs the matching change to the server's `NoteContentDocument`, or saves are refused. A save that the user starts no other way is triggered by the session: components call `session.edit` and `session.flush`, and never the save request themselves.
 
+### Calendar
+
+The `calendar` feature is loaded on demand, and uses no calendar or date library: the grids are its own, drag and resize use `@dnd-kit/core`, and dates and zones use `Intl`. What it holds:
+
+| File | Responsibility |
+|---|---|
+| `CalendarPage.tsx` | The toolbar, the period, what is shown, the dialogs and the drag context |
+| `dates.ts` | Date arithmetic on `YYYY-MM-DD` text, and the conversion between instants and wall-clock times in a zone, by the same daylight saving rules as the server |
+| `dragModel.ts` | What a move or resize means for each kind of entry. Drag and the keyboard both use it |
+| `month.ts`, `timeGrid.ts` | Lanes for entries over several days, and columns for overlapping events |
+| `recurrence.ts`, `recurrenceValues.ts`, `RecurrenceFieldset.tsx` | Repeat rules: the preview and description, and the editor's fields |
+| `scope.ts`, `ScopeDialog.tsx` | Which occurrences a change is for, and the warning about those changed on their own |
+| `views/` | The month grid, the week and day time grid, and one entry |
+| `useCalendarChanges.ts` | Moves shown at once, sent one after another for each entry, and undone if refused; and calendar visibility and colour |
+| `EventEditorDialog.tsx`, `EventDetailsDialog.tsx`, `CalendarSidebar.tsx`, `CalendarSettingsPage.tsx` | The dialogs, the sidebar and the time zone setting |
+| `GoogleSettings.tsx`, `googleApi.ts`, `googleText.ts` | Connecting Google, choosing calendars and what NEXUS may change, sync now, notices and disconnect, and what is said about them |
+| `storage.ts` | The view, date and sidebar choices kept per account, removed on sign-out |
+
+A change to the daylight saving rule in `dates.ts` needs the matching change to `ZonedTime` on the server. The two test suites use the same cases. `recurrence.ts` expands rules for the preview only, and is tested against `tests/fixtures/recurrence-cases.json`, as the server is.
+
+The colours of the calendars are eight presets in `styles/tokens.css` (`--color-cal-<name>-edge`, `-tint` and `-ink`), which the contrast test checks. Adding one also needs its name in the server's `CalendarColours` and a migration for the check constraint.
+
 ## Styling
 
 Plain CSS. `styles/tokens.css` defines semantic tokens for colour, spacing, typography, radius, motion, elevation and layout. Components use token names, not raw values.
@@ -217,18 +239,19 @@ Motion is limited to short colour transitions and the loading spinner, and both 
 
 ## Tests
 
-Vitest with jsdom and Testing Library. Test files sit beside the code they test (`*.test.ts` and `*.test.tsx`), and shared helpers are in `src/test/`. Tests replace `fetch` with `src/test/fakeApi.ts`, a fake API that keeps state like the real one (accounts, the session, preferences and antiforgery tokens bound to an identity, with `fakeModules.ts` for projects and tasks and `fakeNotes.ts` for notes) and records every request, so they need neither the backend nor the database. `src/test/renderApp.tsx` renders the whole application at a path.
+Vitest with jsdom and Testing Library. Test files sit beside the code they test (`*.test.ts` and `*.test.tsx`), and shared helpers are in `src/test/`. Tests replace `fetch` with `src/test/fakeApi.ts`, a fake API that keeps state like the real one (accounts, the session, preferences and antiforgery tokens bound to an identity, with `fakeModules.ts` for projects and tasks, `fakeNotes.ts` for notes and `fakeCalendar.ts` for the calendar) and records every request, so they need neither the backend nor the database. `src/test/renderApp.tsx` renders the whole application at a path.
 
 jsdom does not implement the modal methods of the `dialog` element, so `test/setup.ts` adds a minimal stand-in that tracks the open state and the `close` event. Focus handling and the inert page are browser behaviour that jsdom cannot show, so the end-to-end tests cover them.
 
 ### End-to-end tests
 
-Playwright tests in `e2e/` run in the installed Google Chrome, so no browser download is needed. Google Chrome must be installed. `npm run e2e` builds the application, serves the production build with `vite preview` on port 4179, and runs every test outside `e2e/integration/`. The tests stub the API at the network level (`e2e/support.ts`: the health endpoint, a signed-in session whose preferences are remembered, and project, task, folder and note routes served by the same stateful fakes as the unit tests, `src/test/fakeModules.ts` and `src/test/fakeNotes.ts`), so the backend and the database are not needed. Attachments are not stubbed; their journeys run against the real API. Failed tests keep a trace in `test-results/`, which is git-ignored. Open one with `npx playwright show-trace`.
+Playwright tests in `e2e/` run in the installed Google Chrome, so no browser download is needed. Google Chrome must be installed. `npm run e2e` builds the application, serves the production build with `vite preview` on port 4179, and runs every test outside `e2e/integration/`. The tests stub the API at the network level (`e2e/support.ts`: the health endpoint, a signed-in session whose preferences are remembered, and project, task, folder, note and calendar routes served by the same stateful fakes as the unit tests, `src/test/fakeModules.ts`, `src/test/fakeNotes.ts` and `src/test/fakeCalendar.ts`, the last including the Google routes), so the backend and the database are not needed. Attachments are not stubbed; their journeys run against the real API. Failed tests keep a trace in `test-results/`, which is git-ignored. Open one with `npx playwright show-trace`.
 
 | File | What it covers |
 |---|---|
+| `calendar.spec.ts` | Creating from a slot, dragging and resizing, the remembered view and date, keyboard moves, a repeating event, a task's date changed from its page, Google events that can and cannot be changed, a 375px screen, and axe audits of the views and dialogs in both themes. |
 | `appearance.spec.ts` | The Appearance dialog: opening, naming, initial focus, focus kept inside while tabbing in both directions, the page behind being inert, closing with Escape, the Close and Done buttons and the backdrop, and focus returning to the opening button. Theme and accent switching, including every accent in both themes, and the system setting. Persistence after reload, a saved choice applied before the first paint, and damaged or unrecognised saved values. |
-| `keyboard.spec.ts` | Tab and Shift+Tab order on a wide screen, unavailable modules skipped, the skip link (shown on focus, moves focus to the main content), visible focus rings, `aria-current`, and focus moving to the main content after navigation, including browser back. |
+| `keyboard.spec.ts` | Tab and Shift+Tab order on a wide screen, every module reached, the skip link (shown on focus, moves focus to the main content), visible focus rings, `aria-current`, and focus moving to the main content after navigation, including browser back. |
 | `mobile-navigation.spec.ts` | The narrow-screen menu: hidden by default, opening, toggling, Escape, backdrop, following links, browser back, tab order, closing when focus would enter the content, widening the screen, no sideways scrolling, and the dialog fitting the screen. |
 | `anonymous.spec.ts` | An anonymous visitor: the redirect to sign in with the page to return to, the Appearance control saving to the device and making no account request, the sign-in tab order and Enter, and an axe-core audit of the sign-in and registration pages, with and without errors, for every theme and accent. |
 | `notes.spec.ts` | The notes screen: saving and tabs across a reload, dragging, formatting and undo per tab, search, the keyboard and context menu, axe audits in both themes, and a 375px screen. |
@@ -252,6 +275,7 @@ Before the tests start, the migrations are applied to that database with the EF 
 
 | File | What it covers |
 |---|---|
+| `calendar.spec.ts` | An event created and moved by keyboard, a task's due date moved from the calendar, saved visibility, another user who sees none of it, and a repeating event changed one occurrence at a time, from one on, and deleted. |
 | `journeys.spec.ts` | A new account registers and its appearance survives a reload and cleared browser storage. An existing account signs out and back in, gets its preferences back, shows the right account menu, and gets the same preferences on another device. Two users share one browser and never see each other's preferences, and each gets their own back. An anonymous visitor's choice is adopted by the new account. Registration and sign-in error messages. |
 | `projects.spec.ts`, `tasks.spec.ts` | Creating, editing, archiving, moving and deleting with persistence, a project's deletion keeping its tasks, edits from two tabs, paging, and two users who cannot see, change or link each other's records. |
 | `organisation.spec.ts` | One journey through a project's figures, sorting, the board, comments, activity and the workflow, and the default order across pages. |

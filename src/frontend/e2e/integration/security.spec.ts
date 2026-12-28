@@ -318,11 +318,13 @@ test.describe('Isolation', () => {
       theme: 'light',
       accent: 'rose',
       isSaved: true,
+      timeZoneId: null,
     });
     expect(await serverPreferences(a)).toEqual({
       theme: 'dark',
       accent: 'violet',
       isSaved: true,
+      timeZoneId: null,
     });
 
     await signOut(a);

@@ -77,6 +77,8 @@ internal sealed class NexusApiFactory : WebApplicationFactory<Program>
             builder.UseSetting("RateLimiting:Upload:PermitLimit", "100000");
         }
 
+        // Background sync reads the shared test database, so only a test that asks for it has a worker.
+        builder.UseSetting("Calendar:Sync:Enabled", "false");
         foreach (var (key, value) in Settings)
         {
             builder.UseSetting(key, value);

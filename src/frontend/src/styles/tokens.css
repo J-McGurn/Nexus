@@ -60,6 +60,35 @@
   --color-accent-hover: light-dark(#1e40af, #adc5ff);
   --color-on-accent: light-dark(#ffffff, #0b1020);
   --color-accent-subtle: light-dark(#dbe5fd, #243557);
+
+  /*
+   * Calendar colours: eight presets. Each has an edge (a solid bar and the checkbox), a tint behind an entry and the
+   * ink written on the tint. The contrast test checks every pair in both schemes.
+   */
+  --color-cal-blue-edge: light-dark(#1d4ed8, #8fb0ff);
+  --color-cal-blue-tint: light-dark(#dbe5fd, #243557);
+  --color-cal-blue-ink: light-dark(#0b1d4d, #e6ecff);
+  --color-cal-teal-edge: light-dark(#0f766e, #2dd4bf);
+  --color-cal-teal-tint: light-dark(#d3efeb, #12403c);
+  --color-cal-teal-ink: light-dark(#053b36, #d5f7f1);
+  --color-cal-violet-edge: light-dark(#6d28d9, #c4b5fd);
+  --color-cal-violet-tint: light-dark(#ece7fd, #2e2452);
+  --color-cal-violet-ink: light-dark(#2e1065, #ede9fe);
+  --color-cal-rose-edge: light-dark(#be123c, #fda4af);
+  --color-cal-rose-tint: light-dark(#fde6ec, #4a1d2b);
+  --color-cal-rose-ink: light-dark(#4c0519, #ffe4ea);
+  --color-cal-amber-edge: light-dark(#b45309, #fcd34d);
+  --color-cal-amber-tint: light-dark(#fdf0d5, #45340f);
+  --color-cal-amber-ink: light-dark(#451a03, #fef3c7);
+  --color-cal-green-edge: light-dark(#15803d, #86efac);
+  --color-cal-green-tint: light-dark(#dcf5e4, #173d26);
+  --color-cal-green-ink: light-dark(#052e16, #dcfce7);
+  --color-cal-slate-edge: light-dark(#475569, #cbd5e1);
+  --color-cal-slate-tint: light-dark(#e4e9f0, #2b3442);
+  --color-cal-slate-ink: light-dark(#0f172a, #e2e8f0);
+  --color-cal-orange-edge: light-dark(#c2410c, #fdba74);
+  --color-cal-orange-tint: light-dark(#fde9dc, #4a2a16);
+  --color-cal-orange-ink: light-dark(#431407, #ffedd5);
 }
 
 :root[data-theme='light'] {
