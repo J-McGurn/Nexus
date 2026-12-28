@@ -403,6 +403,8 @@ A response's `recurrence` is `{ "frequency", "interval", "weekdays", "monthlyMod
 
 ### Google Calendar
 
+The decisions are recorded in [ADR-0008](../adr/0008-google-calendar-integration.md).
+
 One Google account for each user can be connected, and its chosen calendars are mirrored into the same tables as NEXUS events. Google is the source of truth for them. NEXUS changes an event there only when the user changes it, in a calendar the user lets NEXUS change. Setup is in [Google Calendar setup](../operations/google-calendar-setup.md). Provider code is in `Nexus.Infrastructure` behind interfaces of `Nexus.Application`, and no Google type leaves it.
 
 **Connecting.** The authorisation code flow with PKCE (S256), asking for `calendar.calendarlist.readonly` and `calendar.events`, and for both or nothing.
