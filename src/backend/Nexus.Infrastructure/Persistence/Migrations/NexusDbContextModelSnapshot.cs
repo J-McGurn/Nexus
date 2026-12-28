@@ -560,6 +560,20 @@ namespace Nexus.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CalendarId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ChannelExpiresUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ChannelId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ChannelResourceId")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<byte[]>("ChannelTokenHash")
+                        .HasColumnType("bytea");
+
                     b.Property<string>("LastErrorCode")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -585,6 +599,9 @@ namespace Nexus.Infrastructure.Persistence.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("CalendarId");
+
+                    b.HasIndex("ChannelId")
+                        .IsUnique();
 
                     b.HasIndex("OwnerId", "CalendarId")
                         .IsUnique();

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Nexus.Application.Calendars.Google;
 using Nexus.Application.Ownership;
 
@@ -18,6 +19,18 @@ public sealed class CalendarSyncOptions
 public sealed class CalendarSyncSignal : IDisposable
 {
     private readonly SemaphoreSlim _signal = new(0, 1);
+
+    // The accounts Google has said something changed for, until the worker takes them.
+    private readonly ConcurrentDictionary<DueCalendarAccount, byte> _notified = new();
+
+    public void Notify(DueCalendarAccount account)
+    {
+        _notified.TryAdd(account, 0);
+        Wake();
+    }
+
+    public IReadOnlyList<DueCalendarAccount> TakeNotified() =>
+        [.. _notified.Keys.Where(account => _notified.TryRemove(account, out _))];
 
     public void Wake()
     {
@@ -40,9 +53,21 @@ public sealed class CalendarSyncSignal : IDisposable
 /// Runs the sync of each account that is due, each in a scope of its own that acts for the account's owner. This is
 /// the only code that says whom a scope acts for.
 /// </summary>
-public sealed class CalendarSyncRunner(IServiceScopeFactory scopes, ILogger<CalendarSyncRunner> logger)
+public sealed class CalendarSyncRunner(
+    IServiceScopeFactory scopes, CalendarSyncSignal signal, ILogger<CalendarSyncRunner> logger)
 {
     private const int Batch = 20;
+
+    /// <summary>Makes each account that was notified due, as its owner.</summary>
+    public async Task ApplyNotificationsAsync(CancellationToken cancellationToken)
+    {
+        foreach (var account in signal.TakeNotified())
+        {
+            await using var scope = OwnedScope(account);
+            await scope.ServiceProvider.GetRequiredService<ICalendarSyncEngine>()
+                .MakeDueAsync(account.AccountId, cancellationToken);
+        }
+    }
 
     public async Task RunDueAsync(CancellationToken cancellationToken)
     {
@@ -68,10 +93,16 @@ public sealed class CalendarSyncRunner(IServiceScopeFactory scopes, ILogger<Cale
 
     public async Task<SyncOutcome> RunAccountAsync(DueCalendarAccount account, CancellationToken cancellationToken)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        scope.ServiceProvider.GetRequiredService<ActingOwner>().ActAs(account.OwnerId);
+        await using var scope = OwnedScope(account);
         return await scope.ServiceProvider.GetRequiredService<ICalendarSyncEngine>()
             .SyncAccountAsync(account.AccountId, cancellationToken);
+    }
+
+    private AsyncServiceScope OwnedScope(DueCalendarAccount account)
+    {
+        var scope = scopes.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ActingOwner>().ActAs(account.OwnerId);
+        return scope;
     }
 }
 
@@ -107,6 +138,7 @@ public sealed class CalendarSyncWorker(
         {
             try
             {
+                await runner.ApplyNotificationsAsync(stoppingToken);
                 await runner.RunDueAsync(stoppingToken);
                 await signal.WaitAsync(options.PollInterval, stoppingToken);
             }

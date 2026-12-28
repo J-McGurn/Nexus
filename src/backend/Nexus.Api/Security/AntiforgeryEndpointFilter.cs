@@ -16,7 +16,8 @@ public sealed class AntiforgeryEndpointFilter(IAntiforgery antiforgery) : IEndpo
     {
         var request = context.HttpContext.Request;
         if (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)
-            || HttpMethods.IsOptions(request.Method) || HttpMethods.IsTrace(request.Method))
+            || HttpMethods.IsOptions(request.Method) || HttpMethods.IsTrace(request.Method)
+            || context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<AntiforgeryExemption>() is not null)
         {
             return await next(context);
         }
@@ -33,6 +34,12 @@ public sealed class AntiforgeryEndpointFilter(IAntiforgery antiforgery) : IEndpo
         return await next(context);
     }
 }
+
+/// <summary>
+/// Marks an endpoint that no browser calls and no cookie authorises, so that there is no token to check. It has its
+/// own proof of who is calling. Only the Google notification endpoint is one.
+/// </summary>
+public sealed class AntiforgeryExemption;
 
 /// <summary>Stops browsers and proxies from storing responses that belong to one user or one session.</summary>
 public sealed class NoStoreEndpointFilter : IEndpointFilter

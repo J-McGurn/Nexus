@@ -20,6 +20,11 @@ public static class GoogleRegistration
             .Validate(o => o.IsValid(), "Calendar:TokenKeys needs keys of 32 bytes in base64, and Current naming one of them.")
             .ValidateOnStart();
 
+        services.AddOptions<CalendarPushOptions>()
+            .Bind(configuration.GetSection(CalendarPushOptions.SectionName))
+            .Validate(o => o.IsValid(), "Calendar:Push needs an https NotificationUrl when it is enabled.")
+            .ValidateOnStart();
+
         // Request logging would write calendar identifiers, which are usually email addresses, so it is removed.
         services.AddHttpClient<IGoogleCalendarClient, GoogleCalendarClient>(client => client.Timeout = TimeSpan.FromSeconds(30))
             .RemoveAllLoggers();

@@ -215,6 +215,51 @@ public sealed class GoogleCalendarClient(HttpClient http, IOptions<GoogleOptions
         }
     }
 
+    public async Task<GoogleChannel> WatchAsync(
+        string accessToken,
+        string calendarId,
+        string channelId,
+        string token,
+        string address,
+        TimeSpan lifetime,
+        CancellationToken cancellationToken)
+    {
+        using var request = Authorised(
+            HttpMethod.Post, $"{Api}/calendars/{Uri.EscapeDataString(calendarId)}/events/watch", accessToken, etag: null);
+        var body = new JsonObject
+        {
+            ["id"] = channelId,
+            ["type"] = "web_hook",
+            ["address"] = address,
+            ["token"] = token,
+            ["params"] = new JsonObject { ["ttl"] = ((long)lifetime.TotalSeconds).ToString(CultureInfo.InvariantCulture) },
+        };
+        request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await FailedAsync(response, cancellationToken);
+        }
+
+        var channel = await ReadAsync<ChannelDto>(response, cancellationToken);
+        return channel is { ResourceId: { } resource, Expiration: { } expiration }
+            ? new GoogleChannel(resource, DateTimeOffset.FromUnixTimeMilliseconds(expiration))
+            : throw new GoogleApiException(GoogleFailure.Unavailable);
+    }
+
+    public async Task StopChannelAsync(
+        string accessToken, string channelId, string resourceId, CancellationToken cancellationToken)
+    {
+        using var request = Authorised(HttpMethod.Post, $"{Api}/channels/stop", accessToken, etag: null);
+        var body = new JsonObject { ["id"] = channelId, ["resourceId"] = resourceId };
+        request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await FailedAsync(response, cancellationToken);
+        }
+    }
+
     private async Task<GoogleEvent> WriteAsync(
         HttpMethod method,
         string accessToken,
@@ -445,6 +490,9 @@ public sealed class GoogleCalendarClient(HttpClient http, IOptions<GoogleOptions
         DateTimeOffset? Updated,
         string? HtmlLink,
         List<AttendeeDto>? Attendees);
+
+    // Google writes the expiry as text holding milliseconds, which the web defaults read as a number.
+    private sealed record ChannelDto(string? ResourceId, long? Expiration);
 
     // Who a guest is, is deliberately not read.
     private sealed record AttendeeDto(bool? Self, bool? Resource);

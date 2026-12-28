@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Diagnostics;
 using Nexus.Api.Common;
 using Nexus.Api.RateLimiting;
 using Nexus.Api.Security;
@@ -59,8 +60,23 @@ public static class GoogleEndpoints
     private const string Category = "Nexus.Api.Calendars";
     private const string SettingsPage = "/calendar/settings";
 
-    public static RouteGroupBuilder MapGoogleEndpoints(this RouteGroupBuilder api)
+    /// <param name="push">
+    /// Whether notifications are configured. When they are not, the endpoint for them does not exist.
+    /// </param>
+    public static RouteGroupBuilder MapGoogleEndpoints(this RouteGroupBuilder api, bool push)
     {
+        if (push)
+        {
+            api.MapPost("/calendar/google/notifications", NotificationAsync)
+                .AllowAnonymous()
+                .WithMetadata(new AntiforgeryExemption())
+                .RequireRateLimiting(RateLimitingExtensions.CalendarNotificationPolicy)
+                .WithName("GoogleCalendarNotification")
+                .WithSummary("Where Google says that a watched calendar changed. It carries no event data.")
+                .Produces(StatusCodes.Status200OK)
+                .Produces(StatusCodes.Status404NotFound);
+        }
+
         var google = api.MapGroup("/calendar/google")
             .RequireAuthorization()
             .AddEndpointFilter<NoStoreEndpointFilter>();
@@ -146,6 +162,41 @@ public static class GoogleEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         return api;
+    }
+
+    // Google sends headers and no body. The answer has no body either, and an unknown channel and a wrong secret are
+    // answered alike. Nothing is read or written here beyond finding whose calendar it is: the worker does the rest.
+    private static async Task<IResult> NotificationAsync(
+        HttpContext context,
+        ICalendarChannelLookup lookup,
+        CalendarSyncSignal signal,
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
+    {
+        if (context.Features.Get<IStatusCodePagesFeature>() is { } pages)
+        {
+            pages.Enabled = false;
+        }
+
+        var headers = context.Request.Headers;
+        var channel = headers["X-Goog-Channel-ID"].ToString();
+        var token = headers["X-Goog-Channel-Token"].ToString();
+        var account = channel.Length is > 0 and <= 64 && token.Length is > 0 and <= 256
+            ? await lookup.FindAsync(channel, token, cancellationToken)
+            : null;
+        if (account is null)
+        {
+            loggerFactory.CreateLogger(Category).LogInformation("A notification for no known channel was refused.");
+            return TypedResults.NotFound();
+        }
+
+        // The first notification of a channel only says that it is open.
+        if (headers["X-Goog-Resource-State"].ToString() != "sync")
+        {
+            signal.Notify(account);
+        }
+
+        return TypedResults.Ok();
     }
 
     private static async Task<IResult> ListNoticesAsync(ICalendarOutbox outbox, CancellationToken cancellationToken) =>

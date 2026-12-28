@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Nexus.Application.Calendars.Google;
 using Nexus.Application.Ownership;
 using Nexus.Domain.Calendars;
@@ -18,6 +19,7 @@ public sealed class GoogleSyncEngine(
     TimeProvider time,
     IGoogleCalendarClient google,
     ITokenProtector protector,
+    IOptions<CalendarPushOptions> push,
     ILogger<GoogleSyncEngine> logger)
     : ICalendarSyncEngine
 {
@@ -26,6 +28,15 @@ public sealed class GoogleSyncEngine(
     public static readonly TimeSpan FullReadEvery = TimeSpan.FromHours(24);
     public static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan CompletedKeptFor = TimeSpan.FromDays(7);
+
+    public Task MakeDueAsync(Guid accountId, CancellationToken cancellationToken)
+    {
+        var ownerId = currentUser.GetRequiredUserId();
+        var now = time.GetStorableUtcNow();
+        return db.CalendarAccounts
+            .Where(a => a.OwnerId == ownerId && a.Id == accountId)
+            .ExecuteUpdateAsync(set => set.SetProperty(a => a.NextSyncUtc, now), cancellationToken);
+    }
 
     public async Task<SyncOutcome> SyncAccountAsync(Guid accountId, CancellationToken cancellationToken)
     {
@@ -136,6 +147,8 @@ public sealed class GoogleSyncEngine(
             db.ChangeTracker.Clear();
         }
 
+        await new GoogleChannels(db, time, google, push.Value, logger, ownerId, accessToken)
+            .KeepAsync(accountId, cancellationToken);
         return (error is null ? SyncOutcome.Completed : SyncOutcome.Failed, error);
     }
 

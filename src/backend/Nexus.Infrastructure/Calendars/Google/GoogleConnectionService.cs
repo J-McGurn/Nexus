@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Nexus.Application.Calendars.Google;
 using Nexus.Application.Common;
 using Nexus.Application.Ownership;
@@ -18,7 +20,9 @@ public sealed class GoogleConnectionService(
     ICurrentUser currentUser,
     TimeProvider time,
     IGoogleCalendarClient google,
-    ITokenProtector protector)
+    ITokenProtector protector,
+    IOptions<CalendarPushOptions> push,
+    ILogger<GoogleConnectionService> logger)
     : IGoogleConnectionService
 {
     private const string Field = "authorisation";
@@ -206,8 +210,10 @@ public sealed class GoogleConnectionService(
         {
             try
             {
-                await RevokeQuietlyAsync(
-                    protector.Unprotect(account.RefreshToken, ownerId, SecretPurpose.RefreshToken), cancellationToken);
+                var refreshToken = protector.Unprotect(account.RefreshToken, ownerId, SecretPurpose.RefreshToken);
+                // Channels are stopped while the grant still allows it.
+                await StopChannelsAsync(account.Id, refreshToken, cancellationToken);
+                await RevokeQuietlyAsync(refreshToken, cancellationToken);
             }
             catch (SecretUnreadableException)
             {
@@ -239,6 +245,38 @@ public sealed class GoogleConnectionService(
 
         var states = await db.ExternalCalendarSyncStates.Where(s => s.OwnerId == ownerId).ToListAsync(cancellationToken);
         states.ForEach(state => state.Restart());
+    }
+
+    private async Task StopChannelsAsync(Guid accountId, string refreshToken, CancellationToken cancellationToken)
+    {
+        var ownerId = currentUser.GetRequiredUserId();
+        var channels = await (
+                from state in db.ExternalCalendarSyncStates.AsNoTracking()
+                join calendar in db.Calendars on state.CalendarId equals calendar.Id
+                where state.OwnerId == ownerId && calendar.AccountId == accountId && state.ChannelId != null
+                select new { Id = state.ChannelId!, Resource = state.ChannelResourceId! })
+            .ToListAsync(cancellationToken);
+        if (channels.Count == 0)
+        {
+            return;
+        }
+
+        string accessToken;
+        try
+        {
+            accessToken = await google.RefreshAccessTokenAsync(refreshToken, cancellationToken);
+        }
+        catch (GoogleApiException)
+        {
+            // The channels end by themselves.
+            return;
+        }
+
+        var keeper = new GoogleChannels(db, time, google, push.Value, logger, ownerId, accessToken);
+        foreach (var channel in channels)
+        {
+            await keeper.StopAsync(channel.Id, channel.Resource, cancellationToken);
+        }
     }
 
     private async Task RevokeQuietlyAsync(string token, CancellationToken cancellationToken)

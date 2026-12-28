@@ -51,6 +51,16 @@ internal sealed class FakeGoogle : HttpMessageHandler
     /// <summary>Answers the next request whose address contains the text with this status, instead.</summary>
     public List<(string Contains, HttpStatusCode Status, string Body)> Failures { get; } = [];
 
+    /// <summary>The notification channels that are open, by identifier.</summary>
+    public Dictionary<string, (string Calendar, string Token, string Address, string Resource)> Channels { get; } =
+        new(StringComparer.Ordinal);
+
+    /// <summary>Calendars that Google does not let anyone watch.</summary>
+    public HashSet<string> Unwatchable { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The clock that channel expiry is counted from.</summary>
+    public Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
+
     public static JsonObject Calendar(string id, string summary, string role, bool primary = false) =>
         new() { ["id"] = id, ["summary"] = summary, ["accessRole"] = role, ["primary"] = primary };
 
@@ -188,6 +198,9 @@ internal sealed class FakeGoogle : HttpMessageHandler
             var method = request.Method.Method;
             var answer = segments switch
             {
+                [_, "calendar", "v3", "calendars", var calendar, "events", "watch"] when method == "POST" =>
+                    Watch(calendar, (JsonObject)JsonNode.Parse(body)!),
+                [_, "calendar", "v3", "channels", "stop"] => Stop((JsonObject)JsonNode.Parse(body)!),
                 [_, "calendar", "v3", "calendars", var calendar, "events"] when method == "GET" => Events(calendar, query),
                 [_, "calendar", "v3", "calendars", var calendar, "events"] when method == "POST" =>
                     Insert(calendar, (JsonObject)JsonNode.Parse(body)!),
@@ -268,6 +281,31 @@ internal sealed class FakeGoogle : HttpMessageHandler
 
         return Json(answer);
     }
+
+    private HttpResponseMessage Watch(string calendarId, JsonObject sent)
+    {
+        if (Unwatchable.Contains(calendarId))
+        {
+            return Json(new JsonObject { ["error"] = "pushNotSupportedForRequestedResource" }, HttpStatusCode.BadRequest);
+        }
+
+        var id = sent["id"]!.GetValue<string>();
+        var resource = $"resource-{calendarId}";
+        Channels[id] = (calendarId, sent["token"]!.GetValue<string>(), sent["address"]!.GetValue<string>(), resource);
+        var lifetime = long.Parse(sent["params"]!["ttl"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture);
+        return Json(new JsonObject
+        {
+            ["id"] = id,
+            ["resourceId"] = resource,
+            // Google writes this number as text.
+            ["expiration"] = Now().AddSeconds(lifetime).ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
+        });
+    }
+
+    private HttpResponseMessage Stop(JsonObject sent) =>
+        Channels.Remove(sent["id"]!.GetValue<string>())
+            ? new HttpResponseMessage(HttpStatusCode.NoContent)
+            : new HttpResponseMessage(HttpStatusCode.NotFound);
 
     private HttpResponseMessage Insert(string calendarId, JsonObject sent)
     {

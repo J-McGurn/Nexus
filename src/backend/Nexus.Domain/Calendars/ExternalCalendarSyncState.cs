@@ -36,6 +36,40 @@ public sealed class ExternalCalendarSyncState : IOwnedByUser
 
     public DateTimeOffset? LastErrorUtc { get; private set; }
 
+    /// <summary>The channel that the provider notifies changes on, or null when there is none.</summary>
+    public string? ChannelId { get; private set; }
+
+    /// <summary>The provider's name for what is watched, needed to stop the channel.</summary>
+    public string? ChannelResourceId { get; private set; }
+
+    /// <summary>A hash of the secret the provider sends back with each notification.</summary>
+    public byte[]? ChannelTokenHash { get; private set; }
+
+    /// <summary>When the channel ends, or, without one, when to ask for one again.</summary>
+    public DateTimeOffset? ChannelExpiresUtc { get; private set; }
+
+    /// <summary>Whether to ask for a channel now: there is none, or it ends within <paramref name="margin"/>.</summary>
+    public bool NeedsChannel(DateTimeOffset now, TimeSpan margin) =>
+        ChannelExpiresUtc is not { } expires || expires <= (ChannelId is null ? now : now + margin);
+
+    public void OpenChannel(string channelId, string resourceId, byte[] tokenHash, DateTimeOffset expires)
+    {
+        ChannelId = channelId;
+        ChannelResourceId = resourceId;
+        ChannelTokenHash = tokenHash;
+        ChannelExpiresUtc = expires;
+    }
+
+    /// <summary>There is no channel any more.</summary>
+    /// <param name="askAgainAt">Not before when, after the provider refused one.</param>
+    public void CloseChannel(DateTimeOffset? askAgainAt = null)
+    {
+        ChannelId = null;
+        ChannelResourceId = null;
+        ChannelTokenHash = null;
+        ChannelExpiresUtc = askAgainAt;
+    }
+
     public static ExternalCalendarSyncState For(Guid ownerId, Guid calendarId) =>
         new() { OwnerId = ownerId, CalendarId = calendarId };
 

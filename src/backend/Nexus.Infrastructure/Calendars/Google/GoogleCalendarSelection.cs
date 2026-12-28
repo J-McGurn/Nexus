@@ -97,7 +97,8 @@ public sealed class GoogleCalendarSelection(NexusDbContext db, ICurrentUser curr
             return new ServiceResult<GoogleCalendarModel>.Conflict();
         }
 
-        if (choosing && calendar.IsSelected)
+        // The next run reads a calendar newly chosen, or stops the channel of one no longer read.
+        if (choosing)
         {
             await db.CalendarAccounts
                 .Where(a => a.OwnerId == ownerId && a.Id == calendar.AccountId)

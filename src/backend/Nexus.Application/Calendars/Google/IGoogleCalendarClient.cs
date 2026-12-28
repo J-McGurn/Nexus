@@ -96,6 +96,9 @@ public sealed record GoogleEventWrite
     public IReadOnlyList<string>? Recurrence { get; init; }
 }
 
+/// <summary>A channel Google opened.</summary>
+public sealed record GoogleChannel(string ResourceId, DateTimeOffset ExpiresUtc);
+
 /// <summary>Every call to Google. It returns Application models, never Google's own types.</summary>
 public interface IGoogleCalendarClient
 {
@@ -150,4 +153,19 @@ public interface IGoogleCalendarClient
 
     Task DeleteEventAsync(
         string accessToken, string calendarId, string eventId, string? etag, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Asks Google to post a notification to <paramref name="address"/>, carrying <paramref name="token"/>, when a
+    /// calendar's events change.
+    /// </summary>
+    Task<GoogleChannel> WatchAsync(
+        string accessToken,
+        string calendarId,
+        string channelId,
+        string token,
+        string address,
+        TimeSpan lifetime,
+        CancellationToken cancellationToken);
+
+    Task StopChannelAsync(string accessToken, string channelId, string resourceId, CancellationToken cancellationToken);
 }

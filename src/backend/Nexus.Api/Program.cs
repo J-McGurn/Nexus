@@ -62,7 +62,7 @@ api.MapProjectEndpoints();
 api.MapTaskEndpoints();
 api.MapNoteEndpoints();
 api.MapCalendarEndpoints();
-api.MapGoogleEndpoints();
+api.MapGoogleEndpoints(app.Configuration.GetValue<bool>("Calendar:Push:Enabled"));
 
 app.Run();
 

@@ -74,9 +74,14 @@ public class OwnershipArchitectureTests
     [Fact]
     public void IgnoreQueryFilters_is_not_used_in_the_application()
     {
-        // Adding to this list is a decision that needs a reason in the pull request. The one entry finds which calendar
-        // accounts the background sync should run next, and returns their identifiers only.
-        string[] allowList = [Path.Combine("Nexus.Infrastructure", "Calendars", "Google", "DueCalendarAccounts.cs")];
+        // Adding to this list is a decision that needs a reason in the pull request. One entry finds which calendar
+        // accounts the background sync should run next, and the other whose a notification from Google is. Both run
+        // with no user, and return identifiers only.
+        string[] allowList =
+        [
+            Path.Combine("Nexus.Infrastructure", "Calendars", "Google", "CalendarChannelLookup.cs"),
+            Path.Combine("Nexus.Infrastructure", "Calendars", "Google", "DueCalendarAccounts.cs"),
+        ];
 
         var offenders = ApplicationSources()
             .Where(file => File.ReadAllText(file).Contains("IgnoreQueryFilters", StringComparison.Ordinal))

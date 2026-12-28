@@ -59,6 +59,10 @@ internal sealed class ExternalCalendarSyncStateConfiguration : IEntityTypeConfig
         builder.Property(s => s.CalendarId).ValueGeneratedNever();
         builder.Property(s => s.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
         builder.Property(s => s.LastErrorCode).HasMaxLength(CalendarAccount.ErrorCodeMaxLength);
+        builder.Property(s => s.ChannelId).HasMaxLength(64);
+        builder.Property(s => s.ChannelResourceId).HasMaxLength(256);
+        // How a notification is matched to its calendar.
+        builder.HasIndex(s => s.ChannelId).IsUnique();
 
         // The owner is part of the key that names the calendar, and removing a calendar removes its state.
         builder.HasOne<NexusCalendar>().WithOne()

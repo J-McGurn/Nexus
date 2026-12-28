@@ -46,4 +46,7 @@ public enum SyncOutcome
 public interface ICalendarSyncEngine
 {
     Task<SyncOutcome> SyncAccountAsync(Guid accountId, CancellationToken cancellationToken);
+
+    /// <summary>Makes the current user's account due at once, as after a notification of change.</summary>
+    Task MakeDueAsync(Guid accountId, CancellationToken cancellationToken);
 }
