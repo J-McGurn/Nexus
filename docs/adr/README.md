@@ -12,6 +12,7 @@ Architecture decision records (ADRs) record technical decisions that have been a
 | [0005](0005-notes-content-tree-and-project-association.md) | Note content, the folder tree and project association | Accepted | 2026-12-22 |
 | [0006](0006-note-attachment-storage.md) | Storage and handling of note attachments | Accepted | 2026-12-22 |
 | [0007](0007-calendar-recurrence.md) | Repeating events | Accepted | 2026-12-23 |
+| [0008](0008-google-calendar-integration.md) | Google Calendar integration | Accepted | 2026-12-28 |
 
 ## Format
 
