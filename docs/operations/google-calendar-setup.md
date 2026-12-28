@@ -61,6 +61,30 @@ Apply the migrations (see [Backend development](backend-development.md)), run th
 - **Replacing the key:** add a new one as `Calendar:TokenKeys:Keys:k2`, set `Calendar:TokenKeys:Current` to `k2`, and keep `k1` until the next sync has run. The stored token is then encrypted under the new key, and `k1` can be removed.
 - **A lost key** cannot be recovered. NEXUS says that Google needs to be connected again, and connecting again stores a new token.
 
+## Notifications of change
+
+By default NEXUS reads each chosen calendar every five minutes. Google can also tell NEXUS when a calendar changes, so that a change shows within seconds. That needs an address on the public internet with a certificate Google trusts, so it cannot work on `localhost`, and it is off.
+
+To turn it on where NEXUS has such an address:
+
+```powershell
+dotnet user-secrets set "Calendar:Push:NotificationUrl" "https://<your host>/api/v1/calendar/google/notifications" --project src/backend/Nexus.Api
+```
+
+```powershell
+dotnet user-secrets set "Calendar:Push:Enabled" "true" --project src/backend/Nexus.Api
+```
+
+A hosted installation gives the same two settings as configuration (`Calendar__Push__NotificationUrl`, `Calendar__Push__Enabled`). Restart the API. The next sync of each chosen calendar opens its channel. The API does not start if push is enabled without an `https` address.
+
+Before relying on it on a hosted installation:
+
+- The proxy in front of the API has to pass the `X-Goog-*` headers on, and be listed in `ForwardedHeaders` so that limits apply per real client address.
+- Google's guide asks for a publicly trusted certificate. If Google refuses to open channels for the address, the API log says that a channel was not opened; check in the Google Cloud console whether the domain has to be verified for the project.
+- Polling stays on, so a notification that never arrives only means a change shows a few minutes later.
+
+To try it from a development machine, run an HTTPS tunnel to the API and use the tunnel's address above. This has been tested against a fake of Google only, not against Google itself.
+
 ## Disconnecting
 
 **Disconnect Google** in calendar settings withdraws the grant at Google and removes the account, its calendars and their events from NEXUS. Nothing at Google is changed. If Google cannot be reached, the local data is removed all the same, and the grant can be removed in the Google account's security settings.
